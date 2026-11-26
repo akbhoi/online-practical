@@ -126,5 +126,6 @@ cd gateway && GATEWAY_SHARED_SECRET=... STUDENT_DB_PASSWORD_KEY=... \
   MYSQL_ADMIN_USER=console_gateway MYSQL_ADMIN_PASSWORD=local-dev-password npm start
 cd worker && cp .dev.vars.example .dev.vars   # fill in the same shared secret
 npm ci && npx wrangler dev --port 8788
-cd frontend && npm ci && VITE_API_BASE=http://localhost:8788 npm run dev
+cd frontend && npm ci && VITE_API_BASE=http://localhost:8788 \
+  VITE_TURNSTILE_SITE_KEY=1x00000000000000000000AA npm run dev   # Turnstile test key: always passes
 ```

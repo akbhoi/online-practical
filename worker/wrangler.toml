@@ -28,6 +28,7 @@ GCP_INSTANCE = "mysql-console"
 #   CF_ACCESS_CLIENT_ID      Cloudflare Access service token ID
 #   CF_ACCESS_CLIENT_SECRET  Cloudflare Access service token secret
 #   TEACHER_PASSWORD         the teacher password, 10+ characters
+#   TURNSTILE_SECRET_KEY     secret key of the teacher login's Turnstile widget
 #   GCP_SERVICE_ACCOUNT_KEY  JSON key of the power-control service account
 #                            (optional; without it the power buttons are hidden)
 

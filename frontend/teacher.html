@@ -25,8 +25,9 @@
         <input type="text" name="username" value="teacher" autocomplete="username" hidden />
         <label for="password">Teacher password</label>
         <input id="password" name="password" type="password" autocomplete="current-password" required />
+        <div class="turnstile" id="turnstile"></div>
         <p class="form-error" id="login-error" role="alert" hidden></p>
-        <button type="submit" class="primary" id="login-submit">Log in</button>
+        <button type="submit" class="primary" id="login-submit" disabled>Log in</button>
       </form>
     </main>
 

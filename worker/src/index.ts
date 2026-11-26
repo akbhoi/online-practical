@@ -1,4 +1,5 @@
 import { callGateway, GatewayError, gatewayHealthy, type GatewayEnv } from './gateway';
+import { verifyTurnstile, type TurnstileEnv } from './turnstile';
 import {
   PowerError,
   powerConfigured,
@@ -22,7 +23,7 @@ import {
   type StudentSession,
 } from './session';
 
-export interface Env extends GatewayEnv, PowerEnv {
+export interface Env extends GatewayEnv, PowerEnv, TurnstileEnv {
   /** Exact origin of the console front end, e.g. https://sql.example.com */
   ALLOWED_ORIGIN: string;
   /** At least 32 random characters; signs session cookies. */
@@ -165,13 +166,33 @@ async function samePassword(env: Env, given: string, expected: string): Promise<
 // The teacher password is a Worker secret (write-only: nobody can read it
 // back), so it needs no slow hash; guessing is limited by LOGIN_LIMITER.
 // Without the binding, teacher login is refused rather than left unlimited.
-async function checkTeacherPassword(request: Request, env: Env, password: unknown): Promise<void> {
+async function checkTeacherPassword(request: Request, env: Env, body: Record<string, unknown>): Promise<void> {
+  if (!env.TURNSTILE_SECRET_KEY) {
+    console.error('TURNSTILE_SECRET_KEY is not set; refusing teacher login');
+    throw new HttpError(503, 'Teacher login is not available: the human check (Turnstile) is not configured.');
+  }
   if (!env.LOGIN_LIMITER) {
     console.error('The LOGIN_LIMITER rate limit binding is missing; refusing teacher login');
     throw new HttpError(503, 'Teacher login is not available: the console has no login rate limit configured.');
   }
   const { success } = await env.LOGIN_LIMITER.limit({ key: `teacher-login:${clientIp(request)}` });
   if (!success) throw new HttpError(429, 'Too many attempts. Wait a minute and try again.');
+  // Turnstile tokens are single use; the page gets a new one after every try.
+  const human = await verifyTurnstile(env, body.turnstileToken, {
+    ip: clientIp(request),
+    expectedHostname: new URL(env.ALLOWED_ORIGIN).hostname,
+  });
+  if (!human.ok) {
+    if (human.reason === 'unavailable') {
+      throw new HttpError(503, 'Could not reach the human check service. Try again in a moment.');
+    }
+    throw new HttpError(
+      403,
+      human.reason === 'missing' ? 'Complete the "verify you are human" check first.' : 'The human check failed or expired. Try again.',
+      'turnstile',
+    );
+  }
+  const password = body.password;
   if (typeof password !== 'string' || !(await samePassword(env, password, env.TEACHER_PASSWORD))) {
     console.warn(`Failed teacher login from ${clientIp(request) || 'unknown IP'}`);
     throw new HttpError(401, 'Wrong teacher password');
@@ -341,7 +362,7 @@ const routes: Record<string, Handler> = {
 
   'POST /api/teacher/login': async (request, env) => {
     const body = await readJson(request);
-    await checkTeacherPassword(request, env, body.password);
+    await checkTeacherPassword(request, env, body);
     const token = await createSessionToken(env.SESSION_SECRET, { role: 'teacher', exp: expiry('teacher') });
     return json(env, 200, { ok: true }, { 'set-cookie': sessionCookie('teacher', token) });
   },

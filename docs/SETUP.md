@@ -108,6 +108,12 @@ Edit [`worker/wrangler.toml`](../worker/wrangler.toml): set the `routes`
 pattern to `sql-api.example.com`, `ALLOWED_ORIGIN` to
 `https://sql.example.com` and `GATEWAY_URL` to `https://sql-gw.example.com`.
 
+First create the **Turnstile** widget for the teacher login (the "verify you
+are human" box): in the Cloudflare dashboard open **Turnstile → Add widget**,
+name it `mysql-console-teacher`, add the hostname `sql.example.com`, keep
+widget mode **Managed** and create it. Copy the **site key** (for step 6) and
+the **secret key** (below).
+
 ```sh
 $ cd worker
 $ npm ci
@@ -117,6 +123,7 @@ $ npx wrangler secret put GATEWAY_SHARED_SECRET      # paste the value from step
 $ npx wrangler secret put CF_ACCESS_CLIENT_ID        # from step 4
 $ npx wrangler secret put CF_ACCESS_CLIENT_SECRET    # from step 4
 $ npx wrangler secret put TEACHER_PASSWORD           # choose it now, 10+ characters
+$ npx wrangler secret put TURNSTILE_SECRET_KEY       # Turnstile secret key
 $ npx wrangler secret put GCP_SERVICE_ACCOUNT_KEY    # optional, step 8
 $ npx wrangler deploy
 ```
@@ -130,8 +137,11 @@ uses well under the free plan's 10 ms CPU limit.
 the Worker, so you can log in (and power the VM on, step 8) while the VM is
 off. Cloudflare secrets cannot be read back, not even in the dashboard. Wrong
 guesses are limited to 5 a minute per IP address by the `LOGIN_LIMITER` rate
-limit in `wrangler.toml`; if that binding is removed, teacher login is
-refused rather than left unlimited.
+limit in `wrangler.toml`, and every attempt needs a fresh Turnstile pass,
+checked by the Worker with Cloudflare before the password. If the rate limit
+binding or `TURNSTILE_SECRET_KEY` is missing, teacher login is refused rather
+than left unprotected. Student login has no Turnstile; restrict it to the
+school network instead (see below).
 
 ## 6. Deploy the front end on Cloudflare Pages
 
@@ -142,7 +152,8 @@ refused rather than left unlimited.
    * Root directory: `frontend`
    * Build command: `npm run build`
    * Build output directory: `dist`
-   * Environment variable: `VITE_API_BASE` = `https://sql-api.example.com`
+   * Environment variables: `VITE_API_BASE` = `https://sql-api.example.com`
+     and `VITE_TURNSTILE_SITE_KEY` = the Turnstile site key from step 5
 3. Deploy, then **Custom domains → Set up a custom domain** →
    `sql.example.com`.
 

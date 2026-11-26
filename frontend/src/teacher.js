@@ -7,6 +7,7 @@ import { setupTabs } from './teacher-tabs.js';
 import { renderFailure, renderRun } from './render.js';
 import { createPowerControl } from './teacher-power.js';
 import { createProgressPanel } from './teacher-progress.js';
+import { mountTurnstile } from './turnstile.js';
 
 const $ = (id) => document.getElementById(id);
 const views = { loading: $('loading-view'), login: $('login-view'), panel: $('panel-view') };
@@ -18,6 +19,9 @@ let running = false;
 // databases that exist.
 let currentDatabase = null;
 let practicalNames = [];
+// The login form's Turnstile widget, rendered the first time the form shows.
+let humanCheck = null;
+let humanCheckLoading = false;
 
 function show(name) {
   for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
@@ -40,6 +44,34 @@ function showLogin(message) {
   $('login-error').hidden = !message;
   $('login-error').textContent = message ?? '';
   $('password').focus();
+  prepareHumanCheck();
+}
+
+// Log in stays disabled until Turnstile has a token for this attempt.
+function prepareHumanCheck() {
+  if (humanCheck) {
+    humanCheck.reset();
+    return;
+  }
+  if (humanCheckLoading) return;
+  humanCheckLoading = true;
+  $('login-submit').disabled = true;
+  mountTurnstile($('turnstile'), {
+    action: 'teacher-login',
+    onChange: (ready) => {
+      $('login-submit').disabled = !ready;
+    },
+  })
+    .then((check) => {
+      humanCheck = check;
+    })
+    .catch((error) => {
+      console.error('Turnstile failed to load', error);
+      showLoginError(error.message);
+    })
+    .finally(() => {
+      humanCheckLoading = false;
+    });
 }
 
 // Every action goes through here so an expired session sends the teacher
@@ -366,16 +398,23 @@ function showLoginError(message) {
 }
 
 async function logIn(password) {
+  const turnstileToken = humanCheck?.token() ?? '';
+  if (turnstileToken === '') {
+    showLoginError('Wait for the "verify you are human" check to finish, then log in.');
+    return;
+  }
   $('login-submit').disabled = true;
   $('login-error').hidden = true;
   try {
-    await api('/api/teacher/login', { method: 'POST', body: { password } });
+    await api('/api/teacher/login', { method: 'POST', body: { password, turnstileToken } });
     $('password').value = '';
     await openPanel(await api('/api/teacher/me'));
   } catch (error) {
     showLoginError(error.message);
   } finally {
-    $('login-submit').disabled = false;
+    // The token is used up either way; the widget fetches a new one and
+    // enables Log in again.
+    humanCheck.reset();
   }
 }
 
