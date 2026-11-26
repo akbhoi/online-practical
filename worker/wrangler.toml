@@ -5,17 +5,17 @@ main = "src/index.ts"
 compatibility_date = "2026-11-01"
 workers_dev = false
 
-# Serve the API on its own subdomain of your zone, e.g. sql-api.example.com.
-# Replace both values before deploying.
+# Serve the API on its own subdomain of your zone, e.g. mysql-api.akbhoi.com.
+# Change these if you move the console to another domain.
 routes = [
-  { pattern = "sql-api.example.com", custom_domain = true }
+  { pattern = "mysql-api.akbhoi.com", custom_domain = true }
 ]
 
 [vars]
 # Exact origin of the Cloudflare Pages front end (no trailing slash).
-ALLOWED_ORIGIN = "https://sql.example.com"
+ALLOWED_ORIGIN = "https://mysql.akbhoi.com"
 # Public hostname of the Cloudflare Tunnel that leads to the query gateway.
-GATEWAY_URL = "https://sql-gw.example.com"
+GATEWAY_URL = "https://mysql-gw.akbhoi.com"
 
 # Secrets (set with `npx wrangler secret put NAME`, never in this file):
 #   SESSION_SECRET           random, 32+ characters
