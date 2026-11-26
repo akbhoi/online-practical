@@ -3,6 +3,7 @@ import { api, ApiError } from './api.js';
 import { fillDatabaseSelect } from './database-picker.js';
 import { createEditor, showModifierKeys } from './editor.js';
 import { createHistory } from './history.js';
+import { setupTabs } from './teacher-tabs.js';
 import { renderFailure, renderRun } from './render.js';
 import { createProgressPanel } from './teacher-progress.js';
 
@@ -90,6 +91,7 @@ function renderStudents({ students, quotaBytes }) {
   const body = $('students');
   body.replaceChildren();
   $('student-count').textContent = `(${students.length})`;
+  $('tab-student-count').textContent = `(${students.length})`;
   if (students.length === 0) {
     const tr = document.createElement('tr');
     const td = cell('No students yet. Import a CSV above.', 'muted');
@@ -314,6 +316,28 @@ async function openPanel(me) {
   await Promise.all([loadSettings(), loadStudents(), loadPracticals()]);
   await progress.load();
 }
+
+// Opening a tab reloads what it shows, so lists are current after switching.
+// The panel's first load (openPanel) happens before any switch.
+let panelLoaded = false;
+setupTabs({
+  nav: $('tabs'),
+  panel: $('panel-view'),
+  onChange: (tab) => {
+    if (!panelLoaded) {
+      panelLoaded = true;
+      return;
+    }
+    if (tab === 'students') loadStudents();
+    if (tab === 'practicals') {
+      loadPracticals();
+      // The SQL box was measured while hidden; let CodeMirror re-measure.
+      editor?.view.requestMeasure();
+    }
+    if (tab === 'settings') loadSettings();
+    progress.tabOpened(tab);
+  },
+});
 
 $('login-form').addEventListener('submit', async (event) => {
   event.preventDefault();

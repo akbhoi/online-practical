@@ -308,8 +308,9 @@ export function createProgressPanel({ guarded, setStatus, practicalNames }) {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = null;
     if (runningSession && selectedSessionId === runningSession.id) {
+      // Only while the page and the Practical session tab are on screen.
       pollTimer = setInterval(() => {
-        if (document.visibilityState === 'visible') loadOverview();
+        if (document.visibilityState === 'visible' && !$('session-view').closest('[data-tab]')?.hidden) loadOverview();
       }, POLL_MS);
     }
   }
@@ -627,13 +628,21 @@ export function createProgressPanel({ guarded, setStatus, practicalNames }) {
   $('history-save').addEventListener('click', saveRetention);
   $('history-clear').addEventListener('click', clearHistory);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && pollTimer) loadOverview();
+    if (document.visibilityState === 'visible' && pollTimer && !$('session-view').closest('[data-tab]')?.hidden) {
+      loadOverview();
+    }
   });
 
   return {
     async load() {
       await loadWorksheets();
       await Promise.all([loadSessions(), loadHistoryStats()]);
+    },
+    // A tab was opened: reload what it shows.
+    tabOpened(tab) {
+      if (tab === 'progress') loadSessions();
+      if (tab === 'worksheets') loadWorksheets();
+      if (tab === 'settings') loadHistoryStats();
     },
     stop() {
       if (pollTimer) clearInterval(pollTimer);

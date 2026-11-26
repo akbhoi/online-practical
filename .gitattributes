@@ -1,0 +1,8 @@
+# Check every text file out with Linux (LF) line endings, also on Windows.
+# The gateway and infra files are copied from a Windows PC to the Ubuntu VM,
+# where CRLF breaks bash scripts ("set: pipefail: invalid option name") and
+# MySQL/systemd config files.
+* text=auto eol=lf
+
+*.png binary
+*.svg text eol=lf
