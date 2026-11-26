@@ -1,0 +1,23 @@
+{
+  "name": "mysql-online-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Static front end for the MySQL practice console (Cloudflare Pages).",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && node scripts/write-headers.js",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-sql": "6.10.0",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.0",
+    "@lezer/highlight": "1.2.5"
+  },
+  "devDependencies": {
+    "vite": "8.3.8"
+  }
+}

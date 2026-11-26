@@ -1,0 +1,258 @@
+import './styles.css';
+import { api, ApiError } from './api.js';
+
+const $ = (id) => document.getElementById(id);
+const views = { loading: $('loading-view'), login: $('login-view'), panel: $('panel-view') };
+let currentIp = '';
+
+function show(name) {
+  for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
+  $('who').hidden = name !== 'panel';
+}
+
+function setStatus(id, message, kind = '') {
+  const node = $(id);
+  node.textContent = message;
+  node.className = `status ${kind}`;
+}
+
+function showLogin(message) {
+  show('login');
+  $('login-error').hidden = !message;
+  $('login-error').textContent = message ?? '';
+  $('password').focus();
+}
+
+// Every action goes through here so an expired session sends the teacher
+// back to the login form instead of showing a confusing error.
+async function guarded(statusId, action) {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      showLogin('Your session has ended. Please log in again.');
+      return undefined;
+    }
+    setStatus(statusId, error.message, 'bad');
+    return undefined;
+  }
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function formatTime(value) {
+  if (!value) return '—';
+  // The gateway returns MySQL DATETIME text in the server's time zone (IST).
+  return value.slice(0, 16);
+}
+
+function cell(text, className = '') {
+  const td = document.createElement('td');
+  td.textContent = text;
+  if (className) td.className = className;
+  return td;
+}
+
+function renderStudents({ students, quotaBytes }) {
+  const body = $('students');
+  body.replaceChildren();
+  $('student-count').textContent = `(${students.length})`;
+  if (students.length === 0) {
+    const tr = document.createElement('tr');
+    const td = cell('No students yet. Import a CSV above.', 'muted');
+    td.colSpan = 7;
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  for (const student of students) {
+    const tr = document.createElement('tr');
+    const storage = cell(formatBytes(student.storageBytes), student.storageBytes > quotaBytes ? 'bad' : '');
+    const actions = document.createElement('td');
+    actions.className = 'actions';
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.textContent = 'Reset';
+    reset.addEventListener('click', () => resetStudent(student.roll, reset));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'danger';
+    remove.textContent = 'Delete';
+    remove.addEventListener('click', () => deleteStudent(student.roll, remove));
+    actions.append(reset, remove);
+    tr.append(
+      cell(student.roll),
+      cell(student.name ?? '—'),
+      cell(student.database, 'mono'),
+      storage,
+      cell(formatTime(student.lastLoginAt)),
+      cell(formatTime(student.lastResetAt)),
+      actions,
+    );
+    body.append(tr);
+  }
+}
+
+async function loadStudents() {
+  setStatus('students-status', 'Loading…');
+  const data = await guarded('students-status', () => api('/api/teacher/students'));
+  if (!data) return;
+  renderStudents(data);
+  setStatus('students-status', '');
+}
+
+async function resetStudent(roll, button) {
+  if (!window.confirm(`Reset the database of roll ${roll}? All their tables go back to the practice data.`)) return;
+  button.disabled = true;
+  setStatus('students-status', `Resetting ${roll}…`);
+  const done = await guarded('students-status', () => api('/api/teacher/reset', { method: 'POST', body: { roll } }));
+  button.disabled = false;
+  if (done) {
+    setStatus('students-status', `Reset ${roll}.`, 'good');
+    await loadStudents();
+    setStatus('students-status', `Reset ${roll}.`, 'good');
+  }
+}
+
+async function deleteStudent(roll, button) {
+  if (!window.confirm(`Delete roll ${roll}? Their login and all their databases are removed permanently.`)) return;
+  button.disabled = true;
+  const done = await guarded('students-status', () => api('/api/teacher/delete', { method: 'POST', body: { roll } }));
+  button.disabled = false;
+  if (done) {
+    await loadStudents();
+    setStatus('students-status', `Deleted ${roll}.`, 'good');
+  }
+}
+
+async function loadSettings() {
+  const settings = await guarded('settings-status', () => api('/api/teacher/settings'));
+  if (!settings) return;
+  $('restrict').checked = settings.restrictToAllowedNetworks;
+  $('ranges').value = settings.allowedRanges.map((r) => r.replace(/\/(32|128)$/, '')).join('\n');
+}
+
+async function saveSettings() {
+  const policy = {
+    restrictToAllowedNetworks: $('restrict').checked,
+    allowedRanges: $('ranges').value.split(/[\s,]+/).filter(Boolean),
+  };
+  setStatus('settings-status', 'Saving…');
+  const saved = await guarded('settings-status', () =>
+    api('/api/teacher/settings', { method: 'POST', body: { policy } }),
+  );
+  if (!saved) return;
+  $('ranges').value = saved.allowedRanges.map((r) => r.replace(/\/(32|128)$/, '')).join('\n');
+  setStatus(
+    'settings-status',
+    saved.restrictToAllowedNetworks ? 'Saved. Only the listed networks can use the console.' : 'Saved. Students can use the console from anywhere.',
+    'good',
+  );
+}
+
+async function importCsv() {
+  const file = $('csv-file').files[0];
+  $('import-errors').hidden = true;
+  if (!file) {
+    setStatus('import-status', 'Choose a CSV file first.', 'bad');
+    return;
+  }
+  if (file.size > 256 * 1024) {
+    setStatus('import-status', 'That file is too large for a class list (over 256 KB).', 'bad');
+    return;
+  }
+  const csv = await file.text();
+  $('import').disabled = true;
+  setStatus('import-status', 'Importing… this takes a few seconds per 10 students.');
+  try {
+    const result = await api('/api/teacher/import', { method: 'POST', body: { csv } });
+    setStatus('import-status', `Done: ${result.created} added, ${result.updated} updated.`, 'good');
+    $('csv-file').value = '';
+    await loadStudents();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      showLogin('Your session has ended. Please log in again.');
+      return;
+    }
+    setStatus('import-status', error.message, 'bad');
+    if (error.details?.length) {
+      const list = $('import-errors');
+      list.replaceChildren(
+        ...error.details.map((detail) => {
+          const li = document.createElement('li');
+          li.textContent = detail;
+          return li;
+        }),
+      );
+      list.hidden = false;
+    }
+  } finally {
+    $('import').disabled = false;
+  }
+}
+
+async function openPanel(me) {
+  currentIp = me.ip;
+  $('my-ip').textContent = currentIp ? `This computer's public IP right now: ${currentIp}` : '';
+  show('panel');
+  await Promise.all([loadSettings(), loadStudents()]);
+}
+
+$('login-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  $('login-submit').disabled = true;
+  $('login-error').hidden = true;
+  try {
+    await api('/api/teacher/login', { method: 'POST', body: { password: $('password').value } });
+    $('password').value = '';
+    await openPanel(await api('/api/teacher/me'));
+  } catch (error) {
+    $('login-error').textContent = error.message;
+    $('login-error').hidden = false;
+  } finally {
+    $('login-submit').disabled = false;
+  }
+});
+
+$('logout').addEventListener('click', async () => {
+  try {
+    await api('/api/teacher/logout', { method: 'POST', body: {} });
+  } catch (error) {
+    console.error('Logout request failed', error);
+  }
+  showLogin();
+});
+
+$('add-my-ip').addEventListener('click', () => {
+  if (!currentIp) return;
+  const lines = $('ranges').value.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.includes(currentIp)) lines.push(currentIp);
+  $('ranges').value = lines.join('\n');
+});
+$('save-settings').addEventListener('click', saveSettings);
+$('import').addEventListener('click', importCsv);
+$('refresh').addEventListener('click', loadStudents);
+$('reset-all').addEventListener('click', async () => {
+  if (!window.confirm('Reset EVERY student database to the practice data? All student work is lost.')) return;
+  $('reset-all').disabled = true;
+  setStatus('students-status', 'Resetting all students… this can take a minute.');
+  const done = await guarded('students-status', () => api('/api/teacher/reset', { method: 'POST', body: { all: true } }));
+  $('reset-all').disabled = false;
+  if (done) {
+    await loadStudents();
+    setStatus('students-status', `Reset ${done.reset} students.`, 'good');
+  }
+});
+
+async function init() {
+  try {
+    await openPanel(await api('/api/teacher/me'));
+  } catch (error) {
+    showLogin(error instanceof ApiError && error.status === 401 ? undefined : error.message);
+  }
+}
+
+init();

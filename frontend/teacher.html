@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Console Teacher Panel</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand"><span class="logo" aria-hidden="true">▣</span> MySQL Console · Teacher</div>
+      <div class="who" id="who" hidden><button type="button" class="link" id="logout">Log out</button></div>
+    </header>
+
+    <main id="login-view" class="center" hidden>
+      <form id="login-form" class="card narrow">
+        <h1>Teacher login</h1>
+        <input type="text" name="username" value="teacher" autocomplete="username" hidden />
+        <label for="password">Teacher password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required />
+        <p class="form-error" id="login-error" role="alert" hidden></p>
+        <button type="submit" class="primary" id="login-submit">Log in</button>
+      </form>
+    </main>
+
+    <main id="panel-view" class="panel" hidden>
+      <section class="card">
+        <h2>Who can use the console</h2>
+        <label class="switch-row">
+          <input type="checkbox" id="restrict" />
+          <span>Only allow the school network (students elsewhere cannot log in or run queries)</span>
+        </label>
+        <label for="ranges">Allowed IP addresses or ranges, one per line</label>
+        <textarea id="ranges" rows="3" spellcheck="false" placeholder="203.0.113.10&#10;203.0.113.0/24"></textarea>
+        <div class="row">
+          <button type="button" id="add-my-ip">Add this computer's IP</button>
+          <button type="button" class="primary" id="save-settings">Save</button>
+          <span class="status" id="settings-status" role="status"></span>
+        </div>
+        <p class="muted small" id="my-ip"></p>
+      </section>
+
+      <section class="card">
+        <h2>Add or update students</h2>
+        <p class="muted small">
+          Upload a CSV with columns <code>roll,password,name</code> (name is optional; a header row is fine).
+          New students get their own database with the practice tables. Students already in the list keep their
+          data and get the new password.
+        </p>
+        <div class="row">
+          <input type="file" id="csv-file" accept=".csv,text/csv" />
+          <button type="button" class="primary" id="import">Import</button>
+          <span class="status" id="import-status" role="status"></span>
+        </div>
+        <ul class="error-list" id="import-errors" hidden></ul>
+      </section>
+
+      <section class="card">
+        <div class="row spread">
+          <h2>Students <span class="count" id="student-count"></span></h2>
+          <div class="row">
+            <button type="button" id="refresh">Refresh</button>
+            <button type="button" class="danger" id="reset-all">Reset all databases</button>
+          </div>
+        </div>
+        <span class="status" id="students-status" role="status"></span>
+        <div class="table-scroll">
+          <table class="grid students">
+            <thead>
+              <tr>
+                <th>Roll</th><th>Name</th><th>Database</th><th>Storage</th><th>Last login</th><th>Last reset</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="students"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <main id="loading-view" class="center"><p class="muted">Loading…</p></main>
+    <script type="module" src="/src/teacher.js"></script>
+  </body>
+</html>

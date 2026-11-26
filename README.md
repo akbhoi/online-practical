@@ -1,2 +1,106 @@
 # mysql-online
-Web-based MySQL practice console for CBSE Class XI/XII students
+
+A web-based MySQL practice console for CBSE Class XI/XII students. It replaces
+the MySQL terminal in practical sessions with a page that has a syntax-coloured
+SQL box, results shown as tables, errors in red, and the same wording as the
+`mysql` client ("Query OK, 1 row affected", "3 rows in set"). Every student
+works in their own real MySQL 8 database, so the syntax and behaviour match
+the syllabus exactly.
+
+![Student console](docs/screenshots/console.png)
+
+Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
+
+## How it works
+
+```
+ Browser ──HTTPS──▶ Cloudflare Pages      static page (sql.example.com)
+    │
+    └──HTTPS──▶ Cloudflare Worker          sessions, CSRF/origin checks (sql-api.example.com)
+                     │  Access service token + HMAC-signed request
+                     ▼
+              Cloudflare Tunnel ──outbound only──▶ GCP e2-small VM, asia-south1
+                                                   ├─ query gateway (Node.js, 127.0.0.1:8080)
+                                                   └─ MySQL 8 (Unix socket only, no TCP port)
+```
+
+* **Students** log in with roll number and password. The gateway checks the
+  password (scrypt hash) and the Worker issues a signed, HttpOnly session
+  cookie.
+* **Each roll number has its own MySQL user (`stu_<roll>`) and database
+  (`s_<roll>`).** The gateway runs a student's SQL while connected as that
+  student's MySQL user, so MySQL itself enforces that nobody can read or
+  change another student's data. Students can also create extra databases
+  named `s_<roll>_<anything>`, so `CREATE DATABASE` lessons work.
+* **Limits:** a 10 s statement limit (MySQL `max_execution_time` plus a
+  gateway watchdog that kills anything else that runs too long), per-account
+  MySQL resource limits, a 20 MB storage quota per student, rate limits, and
+  at most 500 rows returned per result.
+* **The teacher page** (`/teacher.html`) imports the class from a CSV, resets
+  a student's database (or everyone's) to the practice tables, deletes
+  students, and switches "school network only" on or off.
+* **The browser never talks to MySQL**, and MySQL does not listen on any
+  network port. The VM has no inbound ports except SSH through Google IAP.
+
+### Why a Cloudflare Tunnel and not Hyperdrive
+
+Hyperdrive would let the Worker speak the MySQL protocol directly, but a
+Hyperdrive configuration holds one fixed set of database credentials. Per-
+student MySQL users are the isolation boundary of this design, and with
+Hyperdrive every query would run as one shared account, leaving isolation to
+string checks in the Worker. Hyperdrive also pools connections between
+requests, which loses per-student session state (`USE`, variables,
+temporary tables) that students expect from a terminal.
+
+A small gateway on the VM reached through a Cloudflare Tunnel keeps both: it
+holds one MySQL connection per student, as that student, over the local Unix
+socket. The tunnel is outbound from the VM, so nothing on the VM is exposed,
+and the gateway's hostname is locked with Cloudflare Access plus a signature
+on every request. It also costs nothing extra: Tunnel and Access are free.
+
+### Why passwords are checked on the VM
+
+The Workers free plan allows 10 ms of CPU per request. A properly slow
+password hash (scrypt, PBKDF2) does not fit in that, and 40 students logging
+in at the start of a practical would fail. The VM has no such limit, so it
+hashes and verifies passwords; the Worker only signs and checks session
+cookies, which costs one HMAC.
+
+## Repository layout
+
+| Path | What it is |
+| --- | --- |
+| [`frontend/`](frontend) | Student console (`index.html`) and teacher page (`teacher.html`); Vite + CodeMirror 6 |
+| [`worker/`](worker) | Cloudflare Worker: sessions, origin checks, signs requests to the gateway |
+| [`gateway/`](gateway) | Node.js query gateway that runs on the VM; tests against a real MySQL |
+| [`gateway/sql/seed.sql`](gateway/sql/seed.sql) | Practice dataset (`STUDENT`, `EMP`, `DEPT`) loaded into each student database |
+| [`infra/gcp/create-vm.sh`](infra/gcp/create-vm.sh) | Creates the GCP VM, firewall rule and snapshot schedule |
+| [`infra/vm/provision.sh`](infra/vm/provision.sh) | Installs and configures MySQL, the gateway and `cloudflared` on the VM |
+| [`infra/vm/mysql-console.cnf`](infra/vm/mysql-console.cnf) | MySQL server settings |
+| [`docs/SETUP.md`](docs/SETUP.md) | Step-by-step setup, costs and operations |
+
+## Development
+
+You need Node.js 20+ and a local MySQL 8 configured with
+[`infra/vm/mysql-console.cnf`](infra/vm/mysql-console.cnf) (in particular
+`lower_case_table_names = 1`, which must be set when the data directory is
+initialised).
+
+```sh
+# One-time: create the gateway's MySQL account
+sudo mysql --init-command="SET @gateway_password='local-dev-password'" < infra/vm/create-gateway-user.sql
+sudo mysql -e "GRANT ALL PRIVILEGES ON \`console\_admin\_test\`.* TO 'console_gateway'@'localhost'"
+
+# Gateway tests (unit tests plus integration tests against MySQL)
+cd gateway && npm ci
+TEST_MYSQL_ADMIN_PASSWORD=local-dev-password npm test
+
+# Run everything locally
+#   gateway on :8080, Worker on :8788, front end on :5173
+cd gateway && GATEWAY_SHARED_SECRET=... STUDENT_DB_PASSWORD_KEY=... \
+  TEACHER_PASSWORD_HASH="$(printf %s 'teacher-password' | node scripts/hash-password.js)" \
+  MYSQL_ADMIN_USER=console_gateway MYSQL_ADMIN_PASSWORD=local-dev-password npm start
+cd worker && cp .dev.vars.example .dev.vars   # fill in the same shared secret
+npm ci && npx wrangler dev --port 8788
+cd frontend && npm ci && VITE_API_BASE=http://localhost:8788 npm run dev
+```
