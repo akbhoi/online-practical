@@ -2,7 +2,6 @@ import { readFile } from 'node:fs/promises';
 import mysql from 'mysql2/promise';
 
 const SCHEMA_FILE = new URL('../sql/admin-schema.sql', import.meta.url);
-const SEED_FILE = new URL('../sql/seed.sql', import.meta.url);
 
 // Pool of connections as the gateway's own MySQL account. It creates student
 // users and databases, reads the admin tables, and kills runaway queries.
@@ -21,7 +20,7 @@ export function createAdminPool(mysqlConfig) {
 }
 
 // One short-lived connection that may run several statements at once. It is
-// used only for the trusted schema and seed files that ship with the gateway.
+// used only for the trusted schema file that ships with the gateway.
 export async function withScriptConnection(mysqlConfig, database, fn) {
   const connection = await mysql.createConnection({
     socketPath: mysqlConfig.socketPath,
@@ -54,10 +53,4 @@ export async function ensureAdminSchema(mysqlConfig) {
     await bootstrap.end();
   }
   await withScriptConnection(mysqlConfig, mysqlConfig.adminDatabase, (c) => c.query(schemaSql));
-}
-
-let seedSqlPromise;
-export function loadSeedSql() {
-  seedSqlPromise ??= readFile(SEED_FILE, 'utf8');
-  return seedSqlPromise;
 }

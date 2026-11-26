@@ -31,7 +31,12 @@
     <main id="console-view" class="console" hidden>
       <section class="editor-panel" aria-label="SQL input">
         <div class="editor-head">
-          <span class="prompt" id="prompt">mysql&gt;</span>
+          <span class="db-picker">
+            <span class="prompt" id="prompt">mysql&gt;</span>
+            <label for="database">Database</label>
+            <select id="database" title="Queries run in this database"></select>
+            <button type="button" class="icon" id="refresh-databases" title="Refresh the list of databases" aria-label="Refresh the list of databases">↻</button>
+          </span>
           <span class="keys">
             <kbd>Enter</kbd> runs a statement ending in <code>;</code> · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line ·
             <kbd>↑</kbd>/<kbd>↓</kbd> history
@@ -42,9 +47,9 @@
           <button type="button" class="primary" id="run">Run <span class="shortcut">Ctrl+Enter</span></button>
           <button type="button" id="clear">Clear output</button>
           <span class="examples">Try:
+            <button type="button" class="example">SHOW DATABASES;</button>
             <button type="button" class="example">SHOW TABLES;</button>
-            <button type="button" class="example">DESC EMP;</button>
-            <button type="button" class="example">SELECT * FROM STUDENT;</button>
+            <button type="button" class="example">SELECT DATABASE();</button>
           </span>
         </div>
       </section>

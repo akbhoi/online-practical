@@ -1,5 +1,6 @@
 import './styles.css';
 import { api, ApiError } from './api.js';
+import { changesDatabases, fillDatabaseSelect } from './database-picker.js';
 import { createEditor } from './editor.js';
 import { createHistory } from './history.js';
 import { renderFailure, renderRun } from './render.js';
@@ -15,6 +16,8 @@ const whoDb = document.getElementById('who-db');
 const prompt = document.getElementById('prompt');
 const output = document.getElementById('output');
 const runButton = document.getElementById('run');
+const databaseSelect = document.getElementById('database');
+const refreshDatabases = document.getElementById('refresh-databases');
 const loginForm = document.getElementById('login-form');
 const loginError = document.getElementById('login-error');
 const loginSubmit = document.getElementById('login-submit');
@@ -22,15 +25,48 @@ const loginSubmit = document.getElementById('login-submit');
 let editor = null;
 let history = null;
 let running = false;
+// Database the next query runs in (null: none selected) and the lists the
+// picker offers.
+let currentDatabase = null;
+let databases = { own: [], practical: [] };
 
 function show(name) {
   for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
   who.hidden = name !== 'console';
 }
 
-function setDatabase(database) {
+function showDatabase(database) {
   whoDb.textContent = database ?? '(none)';
   prompt.textContent = `mysql [${database ?? '(none)'}]>`;
+}
+
+function setDatabase(database) {
+  currentDatabase = database;
+  showDatabase(database);
+  fillDatabaseSelect(
+    databaseSelect,
+    [
+      { label: 'My databases', names: databases.own },
+      { label: 'Practical databases (read-only)', names: databases.practical },
+    ],
+    database,
+  );
+}
+
+async function loadDatabases() {
+  refreshDatabases.disabled = true;
+  try {
+    databases = await api('/api/databases');
+    setDatabase(currentDatabase);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      showLogin('Your session has ended. Please log in again.');
+      return;
+    }
+    output.prepend(renderFailure('', `Could not load the list of databases: ${error.message}`));
+  } finally {
+    refreshDatabases.disabled = false;
+  }
 }
 
 function showLogin(message) {
@@ -45,6 +81,7 @@ function showLogin(message) {
 
 function startConsole(me) {
   whoRoll.textContent = me.name ? `${me.name} (Roll ${me.roll})` : `Roll ${me.roll}`;
+  databases = { own: [me.database], practical: [] };
   setDatabase(me.database);
   history = createHistory(me.roll);
   output.replaceChildren();
@@ -52,6 +89,7 @@ function startConsole(me) {
   editor = createEditor(document.getElementById('editor'), { onRun: runSql, history });
   show('console');
   editor.focus();
+  loadDatabases();
 }
 
 async function runSql(sql) {
@@ -65,10 +103,11 @@ async function runSql(sql) {
   runButton.classList.add('busy');
   history.add(sql);
   try {
-    const result = await api('/api/query', { method: 'POST', body: { sql } });
+    const result = await api('/api/query', { method: 'POST', body: { sql, database: currentDatabase ?? undefined } });
     output.prepend(renderRun({ sql, results: result.results }));
     if (result.database !== undefined) setDatabase(result.database);
     editor.setText('');
+    if (changesDatabases(sql)) await loadDatabases();
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       showLogin('Your session has ended. Please log in again.');
@@ -112,6 +151,11 @@ document.getElementById('logout').addEventListener('click', async () => {
 });
 
 runButton.addEventListener('click', () => editor && runSql(editor.getText()));
+databaseSelect.addEventListener('change', () => {
+  currentDatabase = databaseSelect.value || null;
+  showDatabase(currentDatabase);
+});
+refreshDatabases.addEventListener('click', loadDatabases);
 document.getElementById('clear').addEventListener('click', () => {
   output.replaceChildren();
   editor?.focus();

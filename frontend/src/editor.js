@@ -34,7 +34,12 @@ function endsWithSemicolon(text) {
 
 // Creates the SQL input. onRun receives the full text; history is an object
 // with previous(current) / next(current) that returns text or null.
-export function createEditor(parent, { onRun, history }) {
+// enterRuns: Enter runs a finished statement like the mysql client; turn it
+// off where people write longer scripts and run them with Ctrl+Enter.
+export function createEditor(
+  parent,
+  { onRun, history, enterRuns = true, placeholderText = 'Type an SQL statement, e.g. SHOW TABLES;' },
+) {
   const setText = (view, text) => {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
   };
@@ -56,7 +61,7 @@ export function createEditor(parent, { onRun, history }) {
         const text = state.doc.toString();
         const cursor = state.selection.main;
         const atEnd = cursor.empty && text.slice(cursor.head).trim() === '';
-        if (atEnd && endsWithSemicolon(text)) return run(view);
+        if (enterRuns && atEnd && endsWithSemicolon(text)) return run(view);
         return insertNewlineAndIndent(view);
       },
     },
@@ -99,7 +104,7 @@ export function createEditor(parent, { onRun, history }) {
         sql({ dialect: MySQL }),
         syntaxHighlighting(sqlHighlight),
         editorTheme,
-        placeholder('Type an SQL statement, e.g. SELECT * FROM EMP;'),
+        placeholder(placeholderText),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ 'aria-label': 'SQL statement', spellcheck: 'false', autocapitalize: 'off' }),
         keymap.of([...defaultKeymap, ...historyKeymap]),

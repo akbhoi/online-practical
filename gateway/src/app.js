@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { AccessPolicy } from './access-policy.js';
 import { createAdminPool, ensureAdminSchema } from './admin-db.js';
 import { parseStudentCsv } from './csv.js';
-import { normalizeRoll, ValidationError, databaseName } from './identity.js';
+import { databaseName, normalizeDatabaseChoice, normalizeRoll, ValidationError } from './identity.js';
 import { dummyHash, verifyPassword } from './passwords.js';
 import { QueryRunner } from './query-runner.js';
 import { RateLimiter, TooManyRequestsError } from './rate-limit.js';
@@ -65,6 +65,13 @@ export async function createGateway(config, { logger = console } = {}) {
     onStudentDisconnect: (studentId) => runner.closeSession(studentId),
   });
   runner = new QueryRunner({ config, adminPool: pool, store });
+  try {
+    await store.ensurePracticalAccess({ logger });
+  } catch (error) {
+    await runner.closeAll();
+    await pool.end();
+    throw error;
+  }
   const policy = new AccessPolicy(store);
   const verifier = new SignatureVerifier(config.sharedSecret);
 
@@ -116,7 +123,14 @@ export async function createGateway(config, { logger = console } = {}) {
       }
       const retry = queriesByStudent.hit(studentId);
       if (retry) throw new TooManyRequestsError(`Slow down: wait ${retry} second(s) before the next query.`, retry);
-      return runner.run(studentId, requireString(body, 'sql'));
+      return runner.run(studentId, requireString(body, 'sql'), { database: normalizeDatabaseChoice(body.database) });
+    },
+
+    async 'student/databases'(body) {
+      await assertNetworkAllowed(typeof body.ip === 'string' ? body.ip : '');
+      const studentId = normalizeRoll(body.studentId);
+      if (!(await store.exists(studentId))) throw new HttpError(401, 'Your account no longer exists.');
+      return store.databasesFor(studentId);
     },
 
     async 'student/check'(body) {
@@ -159,6 +173,14 @@ export async function createGateway(config, { logger = console } = {}) {
     async 'teacher/delete'(body) {
       await store.remove(normalizeRoll(body.roll));
       return { deleted: 1 };
+    },
+
+    async 'teacher/query'(body) {
+      return runner.runTeacher(requireString(body, 'sql'), { database: normalizeDatabaseChoice(body.database) });
+    },
+
+    async 'teacher/practicals'() {
+      return { databases: await store.listPracticals() };
     },
 
     async 'teacher/settings/get'() {

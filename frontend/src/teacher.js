@@ -1,9 +1,20 @@
 import './styles.css';
 import { api, ApiError } from './api.js';
+import { fillDatabaseSelect } from './database-picker.js';
+import { createEditor } from './editor.js';
+import { createHistory } from './history.js';
+import { renderFailure, renderRun } from './render.js';
 
 const $ = (id) => document.getElementById(id);
 const views = { loading: $('loading-view'), login: $('login-view'), panel: $('panel-view') };
 let currentIp = '';
+let editor = null;
+let teacherHistory = null;
+let running = false;
+// Database the teacher's next run uses (null: none) and the practical
+// databases that exist.
+let currentDatabase = null;
+let practicalNames = [];
 
 function show(name) {
   for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
@@ -17,6 +28,9 @@ function setStatus(id, message, kind = '') {
 }
 
 function showLogin(message) {
+  editor = null;
+  $('editor').replaceChildren();
+  $('output').replaceChildren();
   show('login');
   $('login-error').hidden = !message;
   $('login-error').textContent = message ?? '';
@@ -105,7 +119,7 @@ async function loadStudents() {
 }
 
 async function resetStudent(roll, button) {
-  if (!window.confirm(`Reset the database of roll ${roll}? All their tables go back to the practice data.`)) return;
+  if (!window.confirm(`Reset the database of roll ${roll}? All their tables and extra databases are deleted.`)) return;
   button.disabled = true;
   setStatus('students-status', `Resetting ${roll}…`);
   const done = await guarded('students-status', () => api('/api/teacher/reset', { method: 'POST', body: { roll } }));
@@ -194,11 +208,94 @@ async function importCsv() {
   }
 }
 
+function setDatabase(database) {
+  currentDatabase = database;
+  $('prompt').textContent = `mysql [${database ?? '(none)'}]>`;
+  fillDatabaseSelect($('database'), [{ label: 'Practical databases', names: practicalNames }], database);
+}
+
+function renderPracticals(databases) {
+  const body = $('practicals');
+  body.replaceChildren();
+  $('practical-count').textContent = `(${databases.length})`;
+  if (databases.length === 0) {
+    const tr = document.createElement('tr');
+    const td = cell('No practical databases yet. Create one with the SQL box below.', 'muted');
+    td.colSpan = 2;
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  for (const database of databases) {
+    const tables = database.tables.length === 0
+      ? 'no tables yet'
+      : database.tables.map((t) => (t.view ? `${t.name} (view)` : `${t.name} (${t.rows ?? '?'})`)).join(', ');
+    const tr = document.createElement('tr');
+    tr.append(cell(database.name), cell(tables, database.tables.length === 0 ? 'muted' : ''));
+    body.append(tr);
+  }
+}
+
+async function loadPracticals() {
+  setStatus('practicals-status', 'Loading…');
+  const data = await guarded('practicals-status', () => api('/api/teacher/practicals'));
+  if (!data) return;
+  renderPracticals(data.databases);
+  practicalNames = data.databases.map((d) => d.name);
+  setDatabase(currentDatabase);
+  setStatus('practicals-status', '');
+}
+
+async function runSql(sql) {
+  if (running || !editor) return;
+  if (sql.trim() === '') {
+    editor.focus();
+    return;
+  }
+  running = true;
+  $('run').disabled = true;
+  $('run').classList.add('busy');
+  teacherHistory.add(sql);
+  try {
+    const result = await api('/api/teacher/query', { method: 'POST', body: { sql, database: currentDatabase ?? undefined } });
+    $('output').prepend(renderRun({ sql, results: result.results }));
+    if (result.database !== undefined) setDatabase(result.database);
+    // Keep the script in the box if anything failed so it can be fixed and run again.
+    if (result.results.every((r) => r.kind !== 'error' && r.kind !== 'note')) editor.setText('');
+    await loadPracticals();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      showLogin('Your session has ended. Please log in again.');
+      return;
+    }
+    $('output').prepend(renderFailure(sql, error.message));
+  } finally {
+    running = false;
+    $('run').disabled = false;
+    $('run').classList.remove('busy');
+    editor?.focus();
+  }
+}
+
+function startEditor() {
+  $('editor').replaceChildren();
+  $('output').replaceChildren();
+  teacherHistory = createHistory('teacher');
+  editor = createEditor($('editor'), {
+    onRun: runSql,
+    history: teacherHistory,
+    enterRuns: false,
+    placeholderText: 'CREATE DATABASE prac_school; USE prac_school; CREATE TABLE ...',
+  });
+  setDatabase(null);
+}
+
 async function openPanel(me) {
   currentIp = me.ip;
   $('my-ip').textContent = currentIp ? `This computer's public IP right now: ${currentIp}` : '';
   show('panel');
-  await Promise.all([loadSettings(), loadStudents()]);
+  startEditor();
+  await Promise.all([loadSettings(), loadStudents(), loadPracticals()]);
 }
 
 $('login-form').addEventListener('submit', async (event) => {
@@ -235,8 +332,18 @@ $('add-my-ip').addEventListener('click', () => {
 $('save-settings').addEventListener('click', saveSettings);
 $('import').addEventListener('click', importCsv);
 $('refresh').addEventListener('click', loadStudents);
+$('refresh-practicals').addEventListener('click', loadPracticals);
+$('run').addEventListener('click', () => editor && runSql(editor.getText()));
+$('clear').addEventListener('click', () => {
+  $('output').replaceChildren();
+  editor?.focus();
+});
+$('database').addEventListener('change', () => {
+  currentDatabase = $('database').value || null;
+  $('prompt').textContent = `mysql [${currentDatabase ?? '(none)'}]>`;
+});
 $('reset-all').addEventListener('click', async () => {
-  if (!window.confirm('Reset EVERY student database to the practice data? All student work is lost.')) return;
+  if (!window.confirm('Reset EVERY student database to empty? All student work is lost.')) return;
   $('reset-all').disabled = true;
   setStatus('students-status', 'Resetting all students… this can take a minute.');
   const done = await guarded('students-status', () => api('/api/teacher/reset', { method: 'POST', body: { all: true } }));

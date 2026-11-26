@@ -32,12 +32,18 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   student's MySQL user, so MySQL itself enforces that nobody can read or
   change another student's data. Students can also create extra databases
   named `s_<roll>_<anything>`, so `CREATE DATABASE` lessons work.
+* **Practical databases** (`prac_<name>`) are created by the teacher from an
+  SQL box on the teacher page. Every student can read them but not change
+  them (one wildcard `GRANT SELECT` per student, so databases the teacher adds
+  later are covered too), and picks the database to work in from a list in
+  the console. The teacher's SQL runs as its own MySQL account,
+  `console_teacher`, which can only touch `prac_*` databases.
 * **Limits:** a 10 s statement limit (MySQL `max_execution_time` plus a
   gateway watchdog that kills anything else that runs too long), per-account
   MySQL resource limits, a 20 MB storage quota per student, rate limits, and
   at most 500 rows returned per result.
 * **The teacher page** (`/teacher.html`) imports the class from a CSV, resets
-  a student's database (or everyone's) to the practice tables, deletes
+  a student's database (or everyone's) to empty, deletes
   students, and switches "school network only" on or off.
 * **The browser never talks to MySQL**, and MySQL does not listen on any
   network port. The VM has no inbound ports except SSH through Google IAP.
@@ -73,7 +79,7 @@ cookies, which costs one HMAC.
 | [`frontend/`](frontend) | Student console (`index.html`) and teacher page (`teacher.html`); Vite + CodeMirror 6 |
 | [`worker/`](worker) | Cloudflare Worker: sessions, origin checks, signs requests to the gateway |
 | [`gateway/`](gateway) | Node.js query gateway that runs on the VM; tests against a real MySQL |
-| [`gateway/sql/seed.sql`](gateway/sql/seed.sql) | Practice dataset (`STUDENT`, `EMP`, `DEPT`) loaded into each student database |
+| [`docs/examples/prac_school.sql`](docs/examples/prac_school.sql) | Sample practical database (`STUDENT`, `EMP`, `DEPT`) to paste into the teacher page |
 | [`infra/gcp/create-vm.sh`](infra/gcp/create-vm.sh) | Creates the GCP VM, firewall rule and snapshot schedule |
 | [`infra/vm/provision.sh`](infra/vm/provision.sh) | Installs and configures MySQL, the gateway and `cloudflared` on the VM |
 | [`infra/vm/mysql-console.cnf`](infra/vm/mysql-console.cnf) | MySQL server settings |

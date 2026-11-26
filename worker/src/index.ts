@@ -90,6 +90,14 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
   }
 }
 
+// The database picked in the console: absent, or a string the gateway
+// validates further.
+function databaseChoice(body: Record<string, unknown>): string | undefined {
+  if (body.database === undefined || body.database === null) return undefined;
+  if (typeof body.database !== 'string') throw new HttpError(400, 'database must be text');
+  return body.database;
+}
+
 function clientIp(request: Request): string {
   return request.headers.get('cf-connecting-ip') ?? '';
 }
@@ -140,9 +148,19 @@ const routes: Record<string, Handler> = {
     const result = await callGateway(env, '/v1/student/query', {
       studentId: session.studentId,
       sql: body.sql,
+      database: databaseChoice(body),
       ip: clientIp(request),
     });
     return json(env, 200, result);
+  },
+
+  'GET /api/databases': async (request, env) => {
+    const session = await requireSession(request, env, 'student');
+    return json(
+      env,
+      200,
+      await callGateway(env, '/v1/student/databases', { studentId: session.studentId, ip: clientIp(request) }),
+    );
   },
 
   'POST /api/teacher/login': async (request, env) => {
@@ -182,6 +200,18 @@ const routes: Record<string, Handler> = {
     await requireSession(request, env, 'teacher');
     const body = await readJson(request);
     return json(env, 200, await callGateway(env, '/v1/teacher/delete', { roll: body.roll }));
+  },
+
+  'POST /api/teacher/query': async (request, env) => {
+    await requireSession(request, env, 'teacher');
+    const body = await readJson(request);
+    if (typeof body.sql !== 'string') throw new HttpError(400, 'sql is required');
+    return json(env, 200, await callGateway(env, '/v1/teacher/query', { sql: body.sql, database: databaseChoice(body) }));
+  },
+
+  'GET /api/teacher/practicals': async (request, env) => {
+    await requireSession(request, env, 'teacher');
+    return json(env, 200, await callGateway(env, '/v1/teacher/practicals', {}));
   },
 
   'GET /api/teacher/settings': async (request, env) => {

@@ -1,6 +1,6 @@
 import mysql from 'mysql2';
-import { databaseName, mysqlUserName } from './identity.js';
-import { studentMysqlPassword } from './passwords.js';
+import { databaseName, mysqlUserName, PRACTICAL_PREFIX, TEACHER_MYSQL_USER } from './identity.js';
+import { studentMysqlPassword, teacherMysqlPassword } from './passwords.js';
 import { leadingKeyword, splitStatements, SqlSplitError } from './sql-split.js';
 
 const MAX_CELL_LENGTH = 2000;
@@ -17,6 +17,22 @@ const ER_QUERY_TIMEOUT = 3024;
 const ER_DBACCESS_DENIED = 1044;
 const ER_BAD_DB = 1049;
 const ER_USER_LIMIT_REACHED = 1226;
+const ER_NO_DB_ERROR = 1046;
+const ER_TABLEACCESS_DENIED = 1142;
+
+// Session key for the teacher's connection. Roll numbers are letters and
+// digits only, so it can never clash with a student's key.
+const TEACHER_SESSION_KEY = 'teacher:';
+
+// The teacher pastes whole datasets (CREATE TABLE plus many INSERTs), so the
+// teacher's runs get larger limits than a student's. A run stops starting new
+// statements after TEACHER_BATCH_MS so the response arrives before the
+// Worker's 60 second gateway timeout.
+const TEACHER_MAX_SQL_LENGTH = 200000;
+const TEACHER_MAX_STATEMENTS = 1000;
+const TEACHER_BATCH_MS = 45000;
+
+const PRACTICAL_MENTION = new RegExp(`\\b${PRACTICAL_PREFIX}`, 'i');
 
 // Every column value is read as the exact text MySQL sends, which is what the
 // terminal client prints (dates, decimals and floats are not reformatted).
@@ -59,26 +75,48 @@ function sqlErrorEntry(error, statement) {
   };
 }
 
-function hintFor(entry, studentId, statement) {
-  const db = databaseName(studentId);
-  if (entry.code === ER_DBACCESS_DENIED) {
-    return `You can only use your own database ${db}. To make another one, give it a name that starts with ${db}_, for example CREATE DATABASE ${db}_school;`;
-  }
+function commonHint(entry) {
   if (entry.code === ER_QUERY_TIMEOUT || entry.code === ER_QUERY_INTERRUPTED) {
     return 'The statement ran too long and was stopped. Check for a missing join condition or a very large result.';
   }
   if (entry.code === ER_USER_LIMIT_REACHED) {
     return 'You have run too many statements in the last hour. Wait a while or ask your teacher.';
   }
-  if (entry.code === 1046 && /^(CREATE|SELECT|INSERT|SHOW|DESC)/.test(leadingKeyword(statement))) {
-    return `No database is selected. Run USE ${db}; first.`;
-  }
   return undefined;
 }
 
+// currentDatabase is the session's database when the statement failed (null
+// for none, undefined when unknown).
+function studentHint(entry, studentId, statement, currentDatabase) {
+  const db = databaseName(studentId);
+  const aboutPractical = PRACTICAL_MENTION.test(statement) || (currentDatabase ?? '').startsWith(PRACTICAL_PREFIX);
+  if ((entry.code === ER_DBACCESS_DENIED || entry.code === ER_TABLEACCESS_DENIED) && aboutPractical) {
+    return `Practical databases (${PRACTICAL_PREFIX}…) are read-only. Make and change tables in your own database ${db}; to work on a copy, run for example CREATE TABLE ${db}.emp AS SELECT * FROM ${PRACTICAL_PREFIX}school.emp;`;
+  }
+  if (entry.code === ER_DBACCESS_DENIED) {
+    return `You can only use your own database ${db}. To make another one, give it a name that starts with ${db}_, for example CREATE DATABASE ${db}_school;`;
+  }
+  if (entry.code === ER_NO_DB_ERROR && /^(CREATE|SELECT|INSERT|SHOW|DESC)/.test(leadingKeyword(statement))) {
+    return `No database is selected. Choose one in the Database list, or run USE ${db}; first.`;
+  }
+  return commonHint(entry);
+}
+
+function teacherHint(entry, _statement) {
+  if (entry.code === ER_DBACCESS_DENIED) {
+    return `Practical databases must have names that start with ${PRACTICAL_PREFIX}, for example CREATE DATABASE ${PRACTICAL_PREFIX}school; This page cannot change student databases.`;
+  }
+  if (entry.code === ER_NO_DB_ERROR) {
+    return `No database is selected. Choose a practical database in the Database list, or run USE ${PRACTICAL_PREFIX}school; first.`;
+  }
+  return commonHint(entry);
+}
+
 class StudentSession {
-  constructor(connection) {
+  constructor(connection, database) {
     this.connection = connection;
+    // Database selected on the connection: null for none.
+    this.database = database;
     this.queue = Promise.resolve();
     this.lastUsed = Date.now();
     this.dead = false;
@@ -117,14 +155,45 @@ export class QueryRunner {
     this.reaper.unref();
   }
 
-  connect(studentId, withDatabase = true) {
+  // Everything that differs between running a student's SQL and the
+  // teacher's: the MySQL account, limits, hints and the storage quota.
+  studentAccount(studentId) {
+    const { maxSqlLength, maxStatements, dbQuotaBytes } = this.config.limits;
+    return {
+      key: studentId,
+      user: mysqlUserName(studentId),
+      password: studentMysqlPassword(this.config.studentDbPasswordKey, studentId),
+      defaultDatabase: databaseName(studentId),
+      maxSqlLength,
+      maxStatements,
+      batchMs: null,
+      hint: (entry, statement, currentDatabase) => studentHint(entry, studentId, statement, currentDatabase),
+      overQuota: async () => (await this.store.storageBytes(studentId)) > dbQuotaBytes,
+    };
+  }
+
+  teacherAccount() {
+    return {
+      key: TEACHER_SESSION_KEY,
+      user: TEACHER_MYSQL_USER,
+      password: teacherMysqlPassword(this.config.studentDbPasswordKey),
+      defaultDatabase: null,
+      maxSqlLength: TEACHER_MAX_SQL_LENGTH,
+      maxStatements: TEACHER_MAX_STATEMENTS,
+      batchMs: TEACHER_BATCH_MS,
+      hint: (entry, statement) => teacherHint(entry, statement),
+      overQuota: async () => false,
+    };
+  }
+
+  connect(account, database) {
     const { mysql: mysqlConfig, limits } = this.config;
     return new Promise((resolve, reject) => {
       const connection = mysql.createConnection({
         socketPath: mysqlConfig.socketPath,
-        user: mysqlUserName(studentId),
-        password: studentMysqlPassword(this.config.studentDbPasswordKey, studentId),
-        database: withDatabase ? databaseName(studentId) : undefined,
+        user: account.user,
+        password: account.password,
+        database: database ?? undefined,
         charset: 'utf8mb4',
         multipleStatements: false,
         supportBigNumbers: true,
@@ -152,39 +221,46 @@ export class QueryRunner {
     });
   }
 
-  async openSession(studentId) {
-    let connection;
+  async openSession(account) {
+    if (account.defaultDatabase === null) {
+      return new StudentSession(await this.connect(account, null), null);
+    }
     try {
-      connection = await this.connect(studentId, true);
+      return new StudentSession(await this.connect(account, account.defaultDatabase), account.defaultDatabase);
     } catch (error) {
       // The student dropped their own main database. Connect without a
       // default database so they can CREATE it again or USE another one.
       if (error.errno !== ER_BAD_DB) throw error;
-      connection = await this.connect(studentId, false);
+      return new StudentSession(await this.connect(account, null), null);
     }
-    return new StudentSession(connection);
   }
 
-  async session(studentId) {
-    const existing = this.sessions.get(studentId);
+  async session(account) {
+    const { key } = account;
+    const existing = this.sessions.get(key);
     if (existing && !existing.dead) return existing;
-    if (existing) this.sessions.delete(studentId);
+    if (existing) this.sessions.delete(key);
 
     // Two requests arriving together share one connection attempt.
-    let pending = this.pendingConnects.get(studentId);
+    let pending = this.pendingConnects.get(key);
     if (!pending) {
-      pending = this.openSession(studentId).finally(() => this.pendingConnects.delete(studentId));
-      this.pendingConnects.set(studentId, pending);
+      pending = this.openSession(account).finally(() => this.pendingConnects.delete(key));
+      this.pendingConnects.set(key, pending);
     }
     const created = await pending;
-    this.sessions.set(studentId, created);
+    this.sessions.set(key, created);
     return created;
   }
 
-  async closeSession(studentId) {
-    const session = this.sessions.get(studentId);
-    this.sessions.delete(studentId);
+  // Closes a student's connection (the key is their student id).
+  async closeSession(key) {
+    const session = this.sessions.get(key);
+    this.sessions.delete(key);
     if (session) await session.close();
+  }
+
+  async closeTeacherSession() {
+    await this.closeSession(TEACHER_SESSION_KEY);
   }
 
   async closeIdleSessions() {
@@ -292,10 +368,27 @@ export class QueryRunner {
     }));
   }
 
-  // Runs everything a student typed. Returns one entry per statement result;
-  // stops at the first error the way the mysql client does in batch mode.
-  async run(studentId, sql) {
-    const { maxSqlLength, maxStatements, dbQuotaBytes } = this.config.limits;
+  // Runs everything a student typed, in the database chosen in the console
+  // (null keeps the connection's current database).
+  run(studentId, sql, { database = null } = {}) {
+    return this.execute(this.studentAccount(studentId), sql, database);
+  }
+
+  // Runs the teacher's SQL as the teacher's MySQL account, which can only
+  // create and change practical (prac_*) databases.
+  runTeacher(sql, { database = null } = {}) {
+    return this.execute(this.teacherAccount(), sql, database);
+  }
+
+  async currentDatabase(session) {
+    const [[current]] = await this.simpleQuery(session.connection, 'SELECT DATABASE()');
+    return current === null ? null : String(current);
+  }
+
+  // Returns one entry per statement result; stops at the first error the way
+  // the mysql client does in batch mode.
+  async execute(account, sql, database) {
+    const { maxSqlLength, maxStatements } = account;
     if (typeof sql !== 'string' || sql.trim() === '') {
       return { results: [{ kind: 'error', message: 'Type an SQL statement first.' }] };
     }
@@ -323,28 +416,59 @@ export class QueryRunner {
       };
     }
 
-    const overQuota = (await this.store.storageBytes(studentId)) > dbQuotaBytes;
+    const overQuota = await account.overQuota();
     let session;
     try {
-      session = await this.session(studentId);
+      session = await this.session(account);
     } catch (error) {
       if (error.errno === undefined) throw error;
       const entry = sqlErrorEntry(error, null);
-      const hint = hintFor(entry, studentId, '');
+      const hint = account.hint(entry, '', undefined);
       if (hint) entry.hint = hint;
       return { results: [entry] };
     }
 
     return session.enqueue(async () => {
       session.lastUsed = Date.now();
+      const started = Date.now();
       const results = [];
+
+      // Switch to the database picked in the console. MySQL decides whether
+      // the account may use it, exactly as for a typed USE.
+      if (database !== null && database !== session.database) {
+        const statement = `USE ${mysql.escapeId(database)}`;
+        try {
+          await this.simpleQuery(session.connection, statement);
+          session.database = database;
+        } catch (error) {
+          if (error.errno === undefined && !error.fatal) throw error;
+          const entry = sqlErrorEntry(error, statement);
+          const hint = account.hint(entry, statement, session.database);
+          if (hint) entry.hint = hint;
+          if (error.fatal || session.dead) {
+            this.sessions.delete(account.key);
+            session.dead = true;
+            entry.hint = 'The connection to the database was reset. Your data is safe; run the statement again.';
+          }
+          results.push(entry, { kind: 'note', message: 'Nothing was run. Choose another database and try again.' });
+          return { results, database: session.dead ? undefined : session.database };
+        }
+      }
+
       for (let index = 0; index < statements.length; index += 1) {
         const statement = statements[index];
+        if (account.batchMs !== null && index > 0 && Date.now() - started > account.batchMs) {
+          results.push({
+            kind: 'note',
+            message: `Stopped after ${index} statements because the run took longer than ${account.batchMs / 1000} seconds. The remaining ${statements.length - index} statement(s) were not run; run them again.`,
+          });
+          break;
+        }
         if (overQuota && !ALLOWED_OVER_QUOTA.has(leadingKeyword(statement))) {
           results.push({
             kind: 'error',
             statement,
-            message: `Your databases use more than ${Math.round(dbQuotaBytes / 1048576)} MB. Drop or empty some tables, or ask your teacher to reset your database.`,
+            message: `Your databases use more than ${Math.round(this.config.limits.dbQuotaBytes / 1048576)} MB. Drop or empty some tables, or ask your teacher to reset your database.`,
           });
           break;
         }
@@ -359,12 +483,14 @@ export class QueryRunner {
         } catch (error) {
           if (error.errno === undefined && !error.fatal) throw error;
           const entry = sqlErrorEntry(error, statement);
-          const hint = hintFor(entry, studentId, statement);
-          if (hint) entry.hint = hint;
           if (error.fatal || session.dead) {
-            this.sessions.delete(studentId);
+            this.sessions.delete(account.key);
             session.dead = true;
             entry.hint = 'The connection to the database was reset. Your data is safe; run the statement again.';
+          } else {
+            const current = entry.code === ER_TABLEACCESS_DENIED ? await this.currentDatabase(session) : session.database;
+            const hint = account.hint(entry, statement, current);
+            if (hint) entry.hint = hint;
           }
           results.push(entry);
           const skipped = statements.length - index - 1;
@@ -377,13 +503,13 @@ export class QueryRunner {
 
       // undefined (left out of the JSON) means "unknown", e.g. after the
       // connection was reset; null means no database is selected.
-      let database;
+      let current;
       if (!session.dead) {
-        const [[current]] = await this.simpleQuery(session.connection, 'SELECT DATABASE()');
-        database = current === null ? null : String(current);
+        current = await this.currentDatabase(session);
+        session.database = current;
       }
       session.lastUsed = Date.now();
-      return { results, database };
+      return { results, database: current };
     });
   }
 }

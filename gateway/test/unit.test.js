@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseRange, validatePolicy } from '../src/access-policy.js';
 import { parseCsv, parseStudentCsv } from '../src/csv.js';
-import { normalizeRoll } from '../src/identity.js';
+import { normalizeDatabaseChoice, normalizeRoll } from '../src/identity.js';
 import { hashPassword, verifyPassword } from '../src/passwords.js';
 import { RateLimiter } from '../src/rate-limit.js';
 import { sign, SignatureVerifier } from '../src/signing.js';
@@ -79,6 +79,17 @@ describe('roll numbers', () => {
     assert.equal(normalizeRoll(' 12AB '), '12ab');
     for (const bad of ['', '12 3', "1'; DROP", 'a_b', 'x'.repeat(21), 42]) {
       assert.throws(() => normalizeRoll(bad));
+    }
+  });
+});
+
+describe('database choice', () => {
+  it('accepts plain identifiers, lower-cased, and nothing else', () => {
+    assert.equal(normalizeDatabaseChoice(undefined), null);
+    assert.equal(normalizeDatabaseChoice(null), null);
+    assert.equal(normalizeDatabaseChoice('Prac_School'), 'prac_school');
+    for (const bad of ['', 'a b', 'a`b', 'x;drop', 'a'.repeat(65), 5, {}]) {
+      assert.throws(() => normalizeDatabaseChoice(bad), /database must be/);
     }
   });
 });
