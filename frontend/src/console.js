@@ -1,7 +1,7 @@
 import './styles.css';
 import { api, ApiError } from './api.js';
 import { changesDatabases, fillDatabaseSelect } from './database-picker.js';
-import { createEditor } from './editor.js';
+import { createEditor, showModifierKeys } from './editor.js';
 import { createHistory } from './history.js';
 import { renderFailure, renderRun } from './render.js';
 import { createWorksheet } from './worksheet.js';
@@ -185,4 +185,5 @@ async function init() {
   }
 }
 
+showModifierKeys();
 init();

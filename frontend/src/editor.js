@@ -28,17 +28,13 @@ const editorTheme = EditorView.theme({
   '.cm-matchingBracket': { backgroundColor: 'var(--bracket)', outline: 'none' },
 });
 
-function endsWithSemicolon(text) {
-  return /;\s*$/.test(text) && text.trim() !== ';';
-}
-
 // Creates the SQL input. onRun receives the full text; history is an object
 // with previous(current) / next(current) that returns text or null.
-// enterRuns: Enter runs a finished statement like the mysql client; turn it
-// off where people write longer scripts and run them with Ctrl+Enter.
+// Enter always starts a new (indented) line; Ctrl+Enter, or Cmd+Enter on a
+// Mac, runs everything in the box.
 export function createEditor(
   parent,
-  { onRun, history, enterRuns = true, placeholderText = 'Type an SQL statement, e.g. SHOW TABLES;' },
+  { onRun, history, placeholderText = 'Type an SQL statement, e.g. SHOW TABLES;' },
 ) {
   const setText = (view, text) => {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
@@ -51,20 +47,7 @@ export function createEditor(
 
   const consoleKeys = keymap.of([
     { key: 'Mod-Enter', run },
-    { key: 'Shift-Enter', run: insertNewlineAndIndent },
-    {
-      // Like the mysql client: Enter runs once the statement ends with ";"
-      // and the cursor is at the end; otherwise it starts a new line.
-      key: 'Enter',
-      run: (view) => {
-        const { state } = view;
-        const text = state.doc.toString();
-        const cursor = state.selection.main;
-        const atEnd = cursor.empty && text.slice(cursor.head).trim() === '';
-        if (enterRuns && atEnd && endsWithSemicolon(text)) return run(view);
-        return insertNewlineAndIndent(view);
-      },
-    },
+    { key: 'Enter', run: insertNewlineAndIndent, shift: insertNewlineAndIndent },
     {
       key: 'ArrowUp',
       run: (view) => {
@@ -118,4 +101,11 @@ export function createEditor(
     setText: (text) => setText(view, text),
     focus: () => view.focus(),
   };
+}
+
+// Shortcut labels on the page say Ctrl; on a Mac the key is Cmd.
+export function showModifierKeys() {
+  const platform = navigator.userAgentData?.platform ?? navigator.platform ?? '';
+  if (!/mac|iphone|ipad/i.test(platform)) return;
+  for (const node of document.querySelectorAll('.mod-key')) node.textContent = '⌘';
 }

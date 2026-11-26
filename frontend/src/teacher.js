@@ -1,7 +1,7 @@
 import './styles.css';
 import { api, ApiError } from './api.js';
 import { fillDatabaseSelect } from './database-picker.js';
-import { createEditor } from './editor.js';
+import { createEditor, showModifierKeys } from './editor.js';
 import { createHistory } from './history.js';
 import { renderFailure, renderRun } from './render.js';
 import { createProgressPanel } from './teacher-progress.js';
@@ -301,7 +301,6 @@ function startEditor() {
   editor = createEditor($('editor'), {
     onRun: runSql,
     history: teacherHistory,
-    enterRuns: false,
     placeholderText: 'CREATE DATABASE prac_school; USE prac_school; CREATE TABLE ...',
   });
   setDatabase(null);
@@ -380,4 +379,5 @@ async function init() {
   }
 }
 
+showModifierKeys();
 init();
