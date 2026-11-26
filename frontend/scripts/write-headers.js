@@ -20,11 +20,15 @@ try {
 
 const csp = [
   "default-src 'self'",
-  "script-src 'self'",
+  // Cloudflare Web Analytics loads its beacon from static.cloudflareinsights.com
+  // and reports to /cdn-cgi/rum on this origin (or cloudflareinsights.com when
+  // the beacon is added by hand). Cloudflare's bot checks call
+  // /cdn-cgi/challenge-platform on this origin.
+  "script-src 'self' https://static.cloudflareinsights.com",
   // CodeMirror injects its own <style> elements.
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
-  `connect-src ${apiOrigin}`,
+  `connect-src 'self' ${apiOrigin} https://cloudflareinsights.com`,
   "base-uri 'none'",
   "form-action 'self'",
   "frame-ancestors 'none'",
