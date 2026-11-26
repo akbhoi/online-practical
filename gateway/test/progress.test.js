@@ -6,7 +6,6 @@ import { after, before, describe, it } from 'node:test';
 import mysql from 'mysql2/promise';
 import { createGateway } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
-import { hashPassword } from '../src/passwords.js';
 import { sign } from '../src/signing.js';
 
 const SECRET = 'test-shared-secret-0123456789abcdef';
@@ -60,7 +59,6 @@ before(async () => {
   const config = loadConfig({
     GATEWAY_SHARED_SECRET: SECRET,
     STUDENT_DB_PASSWORD_KEY: 'test-student-db-key-0123456789abcdef',
-    TEACHER_PASSWORD_HASH: await hashPassword('teacher-password'),
     MYSQL_SOCKET: process.env.TEST_MYSQL_SOCKET,
     MYSQL_ADMIN_USER: process.env.TEST_MYSQL_ADMIN_USER || 'console_gateway',
     MYSQL_ADMIN_PASSWORD: process.env.TEST_MYSQL_ADMIN_PASSWORD,

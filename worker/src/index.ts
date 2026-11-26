@@ -28,17 +28,17 @@ export interface Env extends GatewayEnv, PowerEnv {
   /** At least 32 random characters; signs session cookies. */
   SESSION_SECRET: string;
   /**
-   * Optional. Lets the teacher power the VM on from the login page, where no
-   * teacher session exists yet because the password check runs on the VM.
+   * The teacher password, 10+ characters. Checked here rather than on the VM
+   * so the teacher can log in (and power the VM on) while the VM is off.
    */
-  POWER_PASSWORD?: string;
-  /** Optional rate limit binding for power-on password attempts. */
-  POWER_LIMITER?: RateLimit;
+  TEACHER_PASSWORD: string;
+  /** Rate limit binding for teacher login attempts (wrangler.toml). */
+  LOGIN_LIMITER?: RateLimit;
 }
 
 const MAX_BODY_BYTES = 512 * 1024;
 const MIN_SECRET_LENGTH = 32;
-const MIN_POWER_PASSWORD_LENGTH = 10;
+const MIN_TEACHER_PASSWORD_LENGTH = 10;
 const encoder = new TextEncoder();
 
 class HttpError extends Error {
@@ -59,8 +59,8 @@ function checkConfig(env: Env): void {
   if (!env.GATEWAY_SHARED_SECRET || env.GATEWAY_SHARED_SECRET.length < MIN_SECRET_LENGTH) {
     missing.push('GATEWAY_SHARED_SECRET (32+ chars)');
   }
-  if (env.POWER_PASSWORD !== undefined && env.POWER_PASSWORD.length < MIN_POWER_PASSWORD_LENGTH) {
-    missing.push(`POWER_PASSWORD (${MIN_POWER_PASSWORD_LENGTH}+ chars)`);
+  if (!env.TEACHER_PASSWORD || env.TEACHER_PASSWORD.length < MIN_TEACHER_PASSWORD_LENGTH) {
+    missing.push(`TEACHER_PASSWORD (${MIN_TEACHER_PASSWORD_LENGTH}+ chars)`);
   }
   if (Boolean(env.CF_ACCESS_CLIENT_ID) !== Boolean(env.CF_ACCESS_CLIENT_SECRET)) {
     missing.push('both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET');
@@ -145,14 +145,13 @@ interface PowerStatus {
   configured: boolean;
   state?: PowerState;
   vm?: string;
-  passwordStart?: boolean;
 }
 
 async function powerStatus(env: Env, { fresh = false } = {}): Promise<PowerStatus> {
   if (!powerConfigured(env)) return { configured: false };
   const vm = await vmStatus(env, { fresh });
   const healthy = vm === 'RUNNING' ? await gatewayHealthy(env) : false;
-  return { configured: true, state: powerState(vm, healthy), vm, passwordStart: Boolean(env.POWER_PASSWORD) };
+  return { configured: true, state: powerState(vm, healthy), vm };
 }
 
 // crypto.subtle.verify compares in constant time, so the password cannot be
@@ -163,28 +162,19 @@ async function samePassword(env: Env, given: string, expected: string): Promise<
   return crypto.subtle.verify('HMAC', key, mac, encoder.encode(given));
 }
 
-// Power on needs a teacher session or POWER_PASSWORD. Wrong passwords answer
-// 403, not 401, so no session cookie is cleared.
-async function authorizePowerOn(request: Request, env: Env, body: Record<string, unknown>): Promise<void> {
-  const token = readCookie(request, COOKIE_NAMES.teacher);
-  if (token && (await readSessionToken(env.SESSION_SECRET, token, 'teacher'))) return;
-  if (!env.POWER_PASSWORD) {
-    throw new HttpError(403, 'Log in as the teacher to power on the lab server.');
+// The teacher password is a Worker secret (write-only: nobody can read it
+// back), so it needs no slow hash; guessing is limited by LOGIN_LIMITER.
+// Without the binding, teacher login is refused rather than left unlimited.
+async function checkTeacherPassword(request: Request, env: Env, password: unknown): Promise<void> {
+  if (!env.LOGIN_LIMITER) {
+    console.error('The LOGIN_LIMITER rate limit binding is missing; refusing teacher login');
+    throw new HttpError(503, 'Teacher login is not available: the console has no login rate limit configured.');
   }
-  if (typeof body.password !== 'string' || body.password === '') {
-    throw new HttpError(403, 'Enter the power-on password.');
-  }
-  // No guessing without a rate limit: refuse password power-on rather than
-  // leave it unlimited. Other routes keep working.
-  if (!env.POWER_LIMITER) {
-    console.error('POWER_PASSWORD is set but the POWER_LIMITER rate limit binding is missing');
-    throw new HttpError(503, 'Power on from the login page is not available (rate limit missing). Start the VM in Google Cloud.');
-  }
-  const { success } = await env.POWER_LIMITER.limit({ key: `power-on:${clientIp(request)}` });
+  const { success } = await env.LOGIN_LIMITER.limit({ key: `teacher-login:${clientIp(request)}` });
   if (!success) throw new HttpError(429, 'Too many attempts. Wait a minute and try again.');
-  if (!(await samePassword(env, body.password, env.POWER_PASSWORD))) {
-    console.warn(`Wrong power-on password from ${clientIp(request) || 'unknown IP'}`);
-    throw new HttpError(403, 'Wrong power-on password.');
+  if (typeof password !== 'string' || !(await samePassword(env, password, env.TEACHER_PASSWORD))) {
+    console.warn(`Failed teacher login from ${clientIp(request) || 'unknown IP'}`);
+    throw new HttpError(401, 'Wrong teacher password');
   }
 }
 
@@ -232,10 +222,9 @@ const routes: Record<string, Handler> = {
   // Public: shows the VM's state on the login pages. Reveals nothing else.
   'GET /api/power/status': async (_request, env) => json(env, 200, await powerStatus(env)),
 
-  'POST /api/power/start': async (request, env) => {
+  'POST /api/teacher/power/start': async (request, env) => {
+    await requireSession(request, env, 'teacher');
     if (!powerConfigured(env)) throw new HttpError(501, 'Power control is not set up for this console.');
-    const body = await readJson(request);
-    await authorizePowerOn(request, env, body);
     const vm = await vmStatus(env, { fresh: true });
     if (vm === 'STOPPING' || vm === 'SUSPENDING') {
       throw new HttpError(409, 'The lab server is still shutting down. Try again in a minute.');
@@ -352,7 +341,7 @@ const routes: Record<string, Handler> = {
 
   'POST /api/teacher/login': async (request, env) => {
     const body = await readJson(request);
-    await callGateway(env, '/v1/teacher/login', { password: body.password, ip: clientIp(request) });
+    await checkTeacherPassword(request, env, body.password);
     const token = await createSessionToken(env.SESSION_SECRET, { role: 'teacher', exp: expiry('teacher') });
     return json(env, 200, { ok: true }, { 'set-cookie': sessionCookie('teacher', token) });
   },

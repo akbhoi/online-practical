@@ -493,9 +493,6 @@ input.days { width: 90px; }
 .power[data-state='off'] .power-dot { background: var(--error); }
 @keyframes blink { 50% { opacity: 0.3; } }
 button.small-button { padding: 4px 12px; font-size: 13px; }
-.power-notice { margin-top: 16px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--warn-soft); color: var(--text); font-size: 14px; }
-.power-notice p { margin: 0; }
-.power-notice .primary { margin-top: 12px; }
 @media (prefers-reduced-motion: reduce) {
   .power-dot { animation: none !important; }
 }

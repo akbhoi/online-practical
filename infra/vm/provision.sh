@@ -130,8 +130,6 @@ install -d -m 0750 -o root -g "${APP_USER}" "${CONFIG_DIR}"
 random_secret() { openssl rand -base64 48 | tr -d '\n/+=' | cut -c1-48; }
 
 if [[ ! -f "${ENV_FILE}" ]]; then
-  echo "Choose the teacher password (at least 10 characters). It is stored only as a hash."
-  teacher_hash="$(cd "${REPO_DIR}/gateway" && node scripts/hash-password.js)"
   umask 077
   cat > "${ENV_FILE}" <<EOF
 # Query gateway configuration. Keep this file private (mode 0640, group ${APP_USER}).
@@ -139,7 +137,6 @@ GATEWAY_LISTEN_HOST=127.0.0.1
 GATEWAY_PORT=8080
 GATEWAY_SHARED_SECRET=$(random_secret)
 STUDENT_DB_PASSWORD_KEY=$(random_secret)
-TEACHER_PASSWORD_HASH='${teacher_hash}'
 MYSQL_SOCKET=/var/run/mysqld/mysqld.sock
 MYSQL_ADMIN_USER=console_gateway
 MYSQL_ADMIN_PASSWORD=$(random_secret)
@@ -153,6 +150,9 @@ MAX_STUDENTS=200
 EOF
   umask 022
 fi
+# The teacher password moved to the Worker secret TEACHER_PASSWORD; drop the
+# old hash so nobody mistakes it for the live password.
+sed -i '/^TEACHER_PASSWORD_HASH=/d' "${ENV_FILE}"
 chown root:"${APP_USER}" "${ENV_FILE}"
 chmod 0640 "${ENV_FILE}"
 

@@ -3,6 +3,6 @@ ALLOWED_ORIGIN=http://localhost:5173
 GATEWAY_URL=http://127.0.0.1:8080
 SESSION_SECRET=replace-with-32-or-more-random-characters
 GATEWAY_SHARED_SECRET=replace-with-the-gateway-shared-secret
+TEACHER_PASSWORD=teacher-password
 # Optional power control (docs/SETUP.md, step 8):
 # GCP_SERVICE_ACCOUNT_KEY={"type":"service_account",...}
-# POWER_PASSWORD=at-least-10-characters

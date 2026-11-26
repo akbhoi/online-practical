@@ -27,15 +27,15 @@ GCP_INSTANCE = "mysql-console"
 #   GATEWAY_SHARED_SECRET    same value as GATEWAY_SHARED_SECRET on the VM
 #   CF_ACCESS_CLIENT_ID      Cloudflare Access service token ID
 #   CF_ACCESS_CLIENT_SECRET  Cloudflare Access service token secret
+#   TEACHER_PASSWORD         the teacher password, 10+ characters
 #   GCP_SERVICE_ACCOUNT_KEY  JSON key of the power-control service account
 #                            (optional; without it the power buttons are hidden)
-#   POWER_PASSWORD           optional, 10+ characters: lets the teacher power
-#                            the VM on from the login page
 
-# Limits power-on password guesses to 5 a minute per IP address.
-# namespace_id is any number not used by another rate limiter in your account.
+# Limits teacher password guesses to 5 a minute per IP address. Teacher login
+# is refused without it. namespace_id is any number not used by another rate
+# limiter in your account.
 [[ratelimits]]
-name = "POWER_LIMITER"
+name = "LOGIN_LIMITER"
 namespace_id = "4711"
 
   [ratelimits.simple]

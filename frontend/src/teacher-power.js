@@ -1,7 +1,7 @@
-// Lab server power control on the teacher page: a status chip with a Power
-// on / Power off button in the top bar, and a "Power on and log in" notice on
-// the login form for when the VM is off and the teacher password cannot be
-// checked (it is checked on the VM).
+// Lab server power control on the teacher page: a status chip in the top bar,
+// with a Power on / Power off button once the teacher is logged in. The
+// teacher password is checked by the Worker, so login works while the VM is
+// off.
 
 import { api, ApiError } from './api.js';
 
@@ -21,9 +21,6 @@ export function createPowerControl({ onReady, onSessionEnded }) {
   const chip = $('power');
   const label = $('power-label');
   const button = $('power-button');
-  const loginNotice = $('login-power');
-  const loginNoticeText = $('login-power-text');
-  const loginPowerButton = $('login-power-button');
 
   let status = null;
   let loggedIn = false;
@@ -42,10 +39,7 @@ export function createPowerControl({ onReady, onSessionEnded }) {
   function render() {
     const current = state();
     chip.hidden = current === null;
-    if (current === null) {
-      loginNotice.hidden = true;
-      return;
-    }
+    if (current === null) return;
     chip.dataset.state = current;
     label.textContent = error || LABELS[current] || LABELS.unknown;
     chip.title = status.vm ? `VM status in Google Cloud: ${status.vm}` : '';
@@ -53,22 +47,6 @@ export function createPowerControl({ onReady, onSessionEnded }) {
     button.disabled = busy || current === 'starting' || current === 'stopping';
     button.textContent = current === 'ready' ? 'Power off' : current === 'off' ? 'Power on' : 'Please wait';
     button.className = current === 'ready' ? 'danger small-button' : 'primary small-button';
-
-    // The login form needs the VM, so say so while it is not ready.
-    loginNotice.hidden = loggedIn || current === 'ready';
-    loginPowerButton.hidden = current !== 'off' || !status.passwordStart;
-    loginPowerButton.disabled = busy;
-    if (current === 'off') {
-      loginNoticeText.textContent = status.passwordStart
-        ? 'The lab server is switched off. Type the password above and press Power on and log in. Starting takes about a minute.'
-        : 'The lab server is switched off. Start the mysql-console VM in the Google Cloud console, then log in.';
-    } else if (current === 'starting') {
-      loginNoticeText.textContent = 'The lab server is starting. This takes about a minute.';
-    } else if (current === 'stopping') {
-      loginNoticeText.textContent = 'The lab server is shutting down. Wait until it is off, then power it on again.';
-    } else {
-      loginNoticeText.textContent = `The lab server is in an unusual state (${status.vm}). Check it in the Google Cloud console.`;
-    }
   }
 
   function schedule() {
@@ -105,19 +83,20 @@ export function createPowerControl({ onReady, onSessionEnded }) {
     }
   }
 
-  // Returns null when the VM is starting (or already on), else the problem.
-  async function powerOn(password) {
-    if (busy) return 'Please wait.';
+  async function powerOn() {
+    if (busy) return;
     busy = true;
     render();
     try {
       const seq = ++statusSeq;
-      const next = await api('/api/power/start', { method: 'POST', body: password === undefined ? {} : { password } });
+      const next = await api('/api/teacher/power/start', { method: 'POST', body: {} });
       if (seq === statusSeq) apply(next);
-      return null;
     } catch (failure) {
-      if (password === undefined) showError(failure);
-      return failure.message;
+      if (failure instanceof ApiError && failure.status === 401) {
+        onSessionEnded();
+        return;
+      }
+      showError(failure);
     } finally {
       busy = false;
       render();
@@ -169,7 +148,6 @@ export function createPowerControl({ onReady, onSessionEnded }) {
 
   return {
     refresh,
-    powerOn,
     setLoggedIn(value) {
       loggedIn = value;
       render();
@@ -181,6 +159,5 @@ export function createPowerControl({ onReady, onSessionEnded }) {
       if (current === 'starting') return 'The lab server is still starting. Wait until the top of the page shows "Lab server on", then try again.';
       return 'The lab server is switched off. Press Power on at the top of the page and wait until it shows "Lab server on" before starting the practical.';
     },
-    isOff: () => state() === 'off',
   };
 }

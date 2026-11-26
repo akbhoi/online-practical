@@ -92,7 +92,6 @@ export async function createGateway(config, { logger = console } = {}) {
   // Every student in a lab shares the school's public IP, so the per-IP
   // limit is generous; it only stops someone guessing across many rolls.
   const loginFailuresByIp = new RateLimiter({ limit: 200, windowMs: TEN_MINUTES });
-  const teacherLoginFailures = new RateLimiter({ limit: 10, windowMs: TEN_MINUTES });
   const queriesByStudent = new RateLimiter({ limit: config.limits.queriesPerMinute, windowMs: 60000 });
 
   async function assertNetworkAllowed(ip) {
@@ -168,21 +167,6 @@ export async function createGateway(config, { logger = console } = {}) {
       await assertNetworkAllowed(typeof body.ip === 'string' ? body.ip : '');
       const studentId = normalizeRoll(body.studentId);
       if (!(await store.exists(studentId))) throw new HttpError(401, 'Your account no longer exists.');
-      return { ok: true };
-    },
-
-    async 'teacher/login'(body) {
-      const ip = typeof body.ip === 'string' ? body.ip : '';
-      const retry = teacherLoginFailures.blocked('teacher');
-      if (retry) {
-        throw new TooManyRequestsError(`Too many wrong attempts. Try again in ${Math.ceil(retry / 60)} minute(s).`, retry);
-      }
-      const ok = await verifyPassword(requireString(body, 'password'), config.teacherPasswordHash);
-      if (!ok) {
-        teacherLoginFailures.hit('teacher');
-        logger.warn(`Failed teacher login from ${ip || 'unknown IP'}`);
-        throw new HttpError(401, 'Wrong teacher password');
-      }
       return { ok: true };
     },
 
@@ -282,7 +266,7 @@ export async function createGateway(config, { logger = console } = {}) {
     await new Promise((resolve) => server.close(() => resolve()));
     await runner.closeAll();
     progress.close();
-    for (const limiter of [loginFailuresByStudent, loginFailuresByIp, teacherLoginFailures, queriesByStudent]) {
+    for (const limiter of [loginFailuresByStudent, loginFailuresByIp, queriesByStudent]) {
       limiter.close();
     }
     verifier.close();

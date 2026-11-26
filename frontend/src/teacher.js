@@ -18,9 +18,6 @@ let running = false;
 // databases that exist.
 let currentDatabase = null;
 let practicalNames = [];
-// Password typed on the login form while the VM was powering on; the login
-// is sent once the lab server is ready.
-let pendingLogin = null;
 
 function show(name) {
   for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
@@ -81,15 +78,9 @@ const progress = createProgressPanel({
 
 const power = createPowerControl({
   onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
-  // The VM finished starting: log in if that was waiting, or reload the
-  // panel, whose lists failed to load while the VM was off.
+  // The VM finished starting: reload the panel, whose lists failed to load
+  // while it was off.
   onReady: async () => {
-    if (pendingLogin !== null) {
-      const password = pendingLogin;
-      pendingLogin = null;
-      await logIn(password);
-      return;
-    }
     if (!views.panel.hidden) {
       setStatus('session-status', 'The lab server is on.', 'good');
       await Promise.all([loadSettings(), loadStudents(), loadPracticals()]);
@@ -383,8 +374,6 @@ async function logIn(password) {
     await openPanel(await api('/api/teacher/me'));
   } catch (error) {
     showLoginError(error.message);
-    // The VM may have been switched off since the page loaded.
-    if (error instanceof ApiError && (error.code === 'lab_off' || error.code === 'lab_starting')) power.refresh();
   } finally {
     $('login-submit').disabled = false;
   }
@@ -393,19 +382,6 @@ async function logIn(password) {
 $('login-form').addEventListener('submit', (event) => {
   event.preventDefault();
   logIn($('password').value);
-});
-
-$('login-power-button').addEventListener('click', async () => {
-  const password = $('password').value;
-  if (password === '') {
-    showLoginError('Type the password first.');
-    $('password').focus();
-    return;
-  }
-  $('login-error').hidden = true;
-  const problem = await power.powerOn(password);
-  if (problem) showLoginError(problem);
-  else pendingLogin = password;
 });
 
 $('logout').addEventListener('click', async () => {

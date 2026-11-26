@@ -58,8 +58,7 @@ $ gcloud compute ssh --tunnel-through-iap --zone asia-south1-a mysql-console
 vm$ sudo CLOUDFLARE_TUNNEL_TOKEN='paste-the-token' bash ~/mysql-online/infra/vm/provision.sh
 ```
 
-The script asks you to choose the **teacher password** (at least 10
-characters). It then:
+The script then:
 
 * installs MySQL 8 from Ubuntu, Node.js 22 and `cloudflared`;
 * sets up MySQL with [`infra/vm/mysql-console.cnf`](../infra/vm/mysql-console.cnf):
@@ -117,15 +116,22 @@ $ openssl rand -base64 48 | npx wrangler secret put SESSION_SECRET
 $ npx wrangler secret put GATEWAY_SHARED_SECRET      # paste the value from step 3
 $ npx wrangler secret put CF_ACCESS_CLIENT_ID        # from step 4
 $ npx wrangler secret put CF_ACCESS_CLIENT_SECRET    # from step 4
+$ npx wrangler secret put TEACHER_PASSWORD           # choose it now, 10+ characters
 $ npx wrangler secret put GCP_SERVICE_ACCOUNT_KEY    # optional, step 8
-$ npx wrangler secret put POWER_PASSWORD             # optional, step 8
 $ npx wrangler deploy
 ```
 
 `wrangler deploy` creates the DNS record for `sql-api.example.com` because the
 route is a custom domain. The Worker runs on the free plan: it does no
-password hashing (that happens on the VM), so each request uses well under the
-free plan's 10 ms CPU limit.
+password hashing (student passwords are checked on the VM), so each request
+uses well under the free plan's 10 ms CPU limit.
+
+**The teacher password** is the `TEACHER_PASSWORD` secret. It is checked by
+the Worker, so you can log in (and power the VM on, step 8) while the VM is
+off. Cloudflare secrets cannot be read back, not even in the dashboard. Wrong
+guesses are limited to 5 a minute per IP address by the `LOGIN_LIMITER` rate
+limit in `wrangler.toml`; if that binding is removed, teacher login is
+refused rather than left unlimited.
 
 ## 6. Deploy the front end on Cloudflare Pages
 
@@ -179,7 +185,8 @@ page shows the lab server's state at the top (**Lab server on**, **starting**,
 
 * The VM starts **only when the teacher presses Power on**. Starting takes
   about a minute; the page waits until the gateway answers and then shows
-  **Lab server on** (and logs you in, if you started it from the login page).
+  **Lab server on**. Logging in works while the VM is off, because the
+  teacher password is checked by the Worker (step 5).
 * **Start practical** refuses while the lab server is not on, and tells you
   to power it on first.
 * **Power off** asks for confirmation, and asks again if a practical is still
@@ -237,22 +244,6 @@ If `keys create` fails with *"Key creation is not allowed on this service
 account"*, your Google Cloud organisation enforces the policy
 `iam.disableServiceAccountKeyCreation`; an organisation admin has to allow
 keys for this project.
-
-**Power-on password (recommended).** The teacher password is checked on the
-VM, so while the VM is off you cannot log in to press Power on. A second
-password, stored in the Worker, lets the login page start the VM:
-
-```powershell
-npx wrangler secret put POWER_PASSWORD
-```
-
-Type at least 10 characters. Use **the same password as the teacher
-password**: then the login page's **Power on and log in** button starts the
-VM and logs you in with one password. (If you choose a different one, type
-the power-on password, press **Power on and log in**, and type the teacher
-password once the server is on.) Wrong guesses are limited to 5 a minute.
-Without `POWER_PASSWORD`, start the VM in the Google Cloud console when you
-are logged out.
 
 `worker/wrangler.toml` already names the VM (`GCP_ZONE = "asia-south1-a"`,
 `GCP_INSTANCE = "mysql-console"`); the project is read from the key. Deploy:
@@ -437,13 +428,15 @@ Always use `provision.sh` rather than copying code by hand: the gateway refuses
 to start if its MySQL account lacks a privilege the new code needs, and says
 so in `journalctl -u mysql-console-gateway`.
 
-**Changing the teacher password.**
+**Changing the teacher password.** In the `worker` folder:
 
 ```sh
-vm$ cd /opt/mysql-console/gateway && sudo node scripts/hash-password.js
-vm$ sudo nano /etc/mysql-console/gateway.env      # replace TEACHER_PASSWORD_HASH='...'
-vm$ sudo systemctl restart mysql-console-gateway
+$ npx wrangler secret put TEACHER_PASSWORD
 ```
+
+It takes effect within seconds; no deploy is needed. Teacher sessions already
+logged in stay valid until they expire (4 hours); to end them at once, also
+put a new `SESSION_SECRET` (this logs students out too).
 
 **Rotating the shared secret.** Change `GATEWAY_SHARED_SECRET` in
 `/etc/mysql-console/gateway.env`, restart the gateway, then run
