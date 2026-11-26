@@ -174,10 +174,14 @@ async function authorizePowerOn(request: Request, env: Env, body: Record<string,
   if (typeof body.password !== 'string' || body.password === '') {
     throw new HttpError(403, 'Enter the power-on password.');
   }
-  if (env.POWER_LIMITER) {
-    const { success } = await env.POWER_LIMITER.limit({ key: `power-on:${clientIp(request)}` });
-    if (!success) throw new HttpError(429, 'Too many attempts. Wait a minute and try again.');
+  // No guessing without a rate limit: refuse password power-on rather than
+  // leave it unlimited. Other routes keep working.
+  if (!env.POWER_LIMITER) {
+    console.error('POWER_PASSWORD is set but the POWER_LIMITER rate limit binding is missing');
+    throw new HttpError(503, 'Power on from the login page is not available (rate limit missing). Start the VM in Google Cloud.');
   }
+  const { success } = await env.POWER_LIMITER.limit({ key: `power-on:${clientIp(request)}` });
+  if (!success) throw new HttpError(429, 'Too many attempts. Wait a minute and try again.');
   if (!(await samePassword(env, body.password, env.POWER_PASSWORD))) {
     console.warn(`Wrong power-on password from ${clientIp(request) || 'unknown IP'}`);
     throw new HttpError(403, 'Wrong power-on password.');

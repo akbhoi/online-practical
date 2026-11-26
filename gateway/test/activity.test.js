@@ -40,10 +40,12 @@ describe('activity recorder', () => {
     assert.equal(await readFile(file, 'utf8'), '2026-11-26T10:01:01.000Z\n');
   });
 
-  it('does nothing without a file and logs write failures', async () => {
+  it('does nothing without a file and logs a failing write once a minute at most', async () => {
     createActivityRecorder({ file: null }).record('student/query');
     const errors = [];
     const recorder = createActivityRecorder({ file: join(dir, 'missing', 'x'), logger: { error: (m) => errors.push(m) } });
+    recorder.record('student/query');
+    await settle();
     recorder.record('student/query');
     await settle();
     assert.equal(errors.length, 1);

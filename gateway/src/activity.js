@@ -22,8 +22,9 @@ export function createActivityRecorder({ file, logger = console, now = Date.now 
       const time = now();
       if (time - lastWrite < WRITE_INTERVAL_MS) return;
       lastWrite = time;
+      // On failure lastWrite stays set, so a broken file logs once a minute
+      // at most instead of on every request.
       writeFile(file, `${new Date(time).toISOString()}\n`).catch((error) => {
-        lastWrite = 0;
         logger.error(`Could not record activity in ${file}: ${error.message}`);
       });
     },

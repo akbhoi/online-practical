@@ -30,6 +30,10 @@ export function createPowerControl({ onReady, onSessionEnded }) {
   let timer = null;
   let busy = false;
   let error = '';
+  let errorTimer = null;
+  // Bumped by every status request; a response that is no longer the latest
+  // is dropped, so a slow poll cannot undo a Power on / Power off result.
+  let statusSeq = 0;
 
   function state() {
     return status?.configured ? status.state : null;
@@ -86,11 +90,14 @@ export function createPowerControl({ onReady, onSessionEnded }) {
   }
 
   async function refresh() {
+    const seq = ++statusSeq;
     try {
-      apply(await api('/api/power/status'));
+      const next = await api('/api/power/status');
+      if (seq === statusSeq) apply(next);
+      else schedule();
     } catch (failure) {
       console.error('Could not read the lab server status', failure);
-      if (status?.configured) {
+      if (seq === statusSeq && status?.configured) {
         error = 'Lab server status unavailable';
         render();
       }
@@ -104,7 +111,9 @@ export function createPowerControl({ onReady, onSessionEnded }) {
     busy = true;
     render();
     try {
-      apply(await api('/api/power/start', { method: 'POST', body: password === undefined ? {} : { password } }));
+      const seq = ++statusSeq;
+      const next = await api('/api/power/start', { method: 'POST', body: password === undefined ? {} : { password } });
+      if (seq === statusSeq) apply(next);
       return null;
     } catch (failure) {
       if (password === undefined) showError(failure);
@@ -121,11 +130,15 @@ export function createPowerControl({ onReady, onSessionEnded }) {
     render();
     try {
       try {
-        apply(await api('/api/teacher/power/stop', { method: 'POST', body: {} }));
+        const seq = ++statusSeq;
+        const next = await api('/api/teacher/power/stop', { method: 'POST', body: {} });
+        if (seq === statusSeq) apply(next);
       } catch (failure) {
         if (!(failure instanceof ApiError && failure.code === 'practical_running')) throw failure;
         if (!window.confirm('A practical is still running. Power off anyway? Students lose access straight away.')) return;
-        apply(await api('/api/teacher/power/stop', { method: 'POST', body: { force: true } }));
+        const seq = ++statusSeq;
+        const next = await api('/api/teacher/power/stop', { method: 'POST', body: { force: true } });
+        if (seq === statusSeq) apply(next);
       }
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) {
@@ -142,7 +155,8 @@ export function createPowerControl({ onReady, onSessionEnded }) {
   function showError(failure) {
     error = failure.message;
     render();
-    window.setTimeout(() => {
+    window.clearTimeout(errorTimer);
+    errorTimer = window.setTimeout(() => {
       error = '';
       render();
     }, 8000);
