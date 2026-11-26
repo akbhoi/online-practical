@@ -208,7 +208,7 @@ export class ProgressStore {
   async clearHistory() {
     let total = 0;
     for (;;) {
-      const [result] = await this.pool.query(`DELETE FROM ${this.t.log} ORDER BY log_id LIMIT ${PURGE_BATCH}`);
+      const [result] = await this.pool.query(`DELETE FROM ${this.t.log} LIMIT ${PURGE_BATCH}`);
       total += result.affectedRows;
       if (result.affectedRows < PURGE_BATCH) return total;
     }

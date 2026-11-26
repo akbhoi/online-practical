@@ -181,7 +181,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames }) {
     );
     if (!data) return;
     // A byte order mark makes Excel read the names as UTF-8.
-    const blob = new Blob(['﻿', data.csv], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob(['\ufeff', data.csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = el('a');
     link.href = url;
@@ -223,7 +223,10 @@ export function createProgressPanel({ guarded, setStatus, practicalNames }) {
       const open = () => openDetail(s.roll);
       tr.addEventListener('click', open);
       tr.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') open();
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          open();
+        }
       });
       const last = el('td', 'last-query');
       if (s.lastSql) {
