@@ -29,32 +29,36 @@
     </main>
 
     <main id="console-view" class="console" hidden>
-      <section class="worksheet card" id="worksheet" aria-label="Practical worksheet" hidden></section>
-      <section class="editor-panel" aria-label="SQL input">
-        <div class="editor-head">
-          <span class="db-picker">
-            <span class="prompt" id="prompt">mysql&gt;</span>
-            <label for="database">Database</label>
-            <select id="database" title="Queries run in this database"></select>
-            <button type="button" class="icon" id="refresh-databases" title="Refresh the list of databases" aria-label="Refresh the list of databases">↻</button>
-          </span>
-          <span class="keys">
-            <kbd class="mod-key">Ctrl</kbd>+<kbd>Enter</kbd> runs · <kbd>Enter</kbd> new line ·
-            <kbd>↑</kbd>/<kbd>↓</kbd> history
-          </span>
-        </div>
-        <div id="editor" class="editor"></div>
-        <div class="editor-actions">
-          <button type="button" class="primary" id="run">Run <span class="shortcut"><span class="mod-key">Ctrl</span>+Enter</span></button>
-          <button type="button" id="clear">Clear output</button>
-          <span class="examples">Try:
-            <button type="button" class="example">SHOW DATABASES;</button>
-            <button type="button" class="example">SHOW TABLES;</button>
-            <button type="button" class="example">SELECT DATABASE();</button>
-          </span>
-        </div>
-      </section>
-      <section class="output" id="output" aria-label="Results" aria-live="polite"></section>
+      <nav class="q-rail" id="q-rail" aria-label="Practical questions" hidden></nav>
+      <div class="workspace">
+        <section class="question-card" id="question-card" aria-live="polite" hidden></section>
+        <section class="editor-panel" aria-label="SQL input">
+          <div class="editor-head">
+            <span class="db-picker">
+              <span class="prompt" id="prompt">mysql&gt;</span>
+              <label for="database">Database</label>
+              <select id="database" title="Queries run in this database"></select>
+              <button type="button" class="icon" id="refresh-databases" title="Refresh the list of databases" aria-label="Refresh the list of databases">↻</button>
+            </span>
+            <span class="keys">
+              <kbd class="mod-key">Ctrl</kbd>+<kbd>Enter</kbd> runs · <kbd>Tab</kbd> indents ·
+              <kbd>↑</kbd>/<kbd>↓</kbd> history
+            </span>
+          </div>
+          <div id="editor" class="editor"></div>
+          <div class="editor-actions">
+            <button type="button" class="primary" id="run">Run <span class="shortcut"><span class="mod-key">Ctrl</span>+Enter</span></button>
+            <button type="button" class="submit" id="submit" hidden>✓ Submit answer</button>
+            <button type="button" class="ghost" id="clear">Clear output</button>
+            <span class="examples" id="examples">Try:
+              <button type="button" class="example">SHOW DATABASES;</button>
+              <button type="button" class="example">SHOW TABLES;</button>
+              <button type="button" class="example">SELECT DATABASE();</button>
+            </span>
+          </div>
+        </section>
+        <section class="output" id="output" aria-label="Results" aria-live="polite"></section>
+      </div>
     </main>
 
     <main id="loading-view" class="center"><p class="muted">Loading…</p></main>

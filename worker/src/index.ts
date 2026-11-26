@@ -183,6 +183,17 @@ const routes: Record<string, Handler> = {
     }));
   },
 
+  'POST /api/check': async (request, env) => {
+    const session = await requireSession(request, env, 'student');
+    const body = await readJson(request);
+    if (typeof body.sql !== 'string') throw new HttpError(400, 'sql is required');
+    return json(env, 200, await callGateway(env, '/v1/student/check', {
+      studentId: session.studentId,
+      questionId: body.questionId,
+      sql: body.sql,
+      ip: clientIp(request),
+    }));
+  },
   'POST /api/submit': async (request, env) => {
     const session = await requireSession(request, env, 'student');
     const body = await readJson(request);

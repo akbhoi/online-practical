@@ -15,6 +15,14 @@ export function progressRoutes({ progress, requireStudent, limitStudent }) {
       return progress.studentWorksheet(studentId);
     },
 
+    async 'student/check'(body) {
+      const studentId = await requireStudent(body);
+      limitStudent(studentId);
+      const questionId = positiveId(body.questionId, 'questionId');
+      if (typeof body.sql !== 'string') throw new ValidationError('sql is required');
+      return progress.checkAnswer(studentId, questionId, body.sql);
+    },
+
     async 'student/submit'(body) {
       const studentId = await requireStudent(body);
       limitStudent(studentId);

@@ -1,10 +1,13 @@
-// The practical worksheet panel on the student console. It lists the
-// questions of the practical that is running and lets the student submit the
-// query in the editor as their answer. The student sees straight away whether
-// the answer is right, and why not, so they can try again.
+// The practical on the student console. Numbered tiles (1, 2, 3 ...) pick
+// a question; the chosen question is shown large above the SQL box, which
+// stays the same for every question. Running a SELECT for the open question
+// checks it straight away; when it is right, a Submit button appears next to
+// Run. Submitting saves the answer, turns the tile green and moves on to the
+// next question. Questions open in order: each one after the previous one
+// is correct.
 
 import { api, ApiError } from './api.js';
-import { renderFailure, renderRun } from './render.js';
+import { renderFailure } from './render.js';
 
 const POLL_MS = 60000;
 
@@ -14,15 +17,6 @@ const VERDICTS = {
   error: { mark: '✗', label: 'The query has an error', className: 'verdict-wrong' },
 };
 
-// "✓ Correct" or "✗ Not right yet: 2 column(s) instead of 1".
-function verdictLine(status, reason) {
-  const verdict = VERDICTS[status];
-  if (!verdict) return null;
-  const line = el('p', `verdict ${verdict.className}`, `${verdict.mark} ${verdict.label}`);
-  if (status === 'wrong' && reason) line.textContent += `: ${reason}`;
-  return line;
-}
-
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -30,70 +24,203 @@ function el(tag, className, text) {
   return node;
 }
 
-function timeOf(value) {
-  // MySQL DATETIME text in the server's time zone (IST): "2026-11-26 10:42:07".
-  return typeof value === 'string' ? value.slice(11, 16) : '';
+// "✓ Correct" or "✗ Not right yet: 2 column(s) instead of 1".
+export function verdictLine(status, reason) {
+  const verdict = VERDICTS[status];
+  if (!verdict) return null;
+  const line = el('p', `verdict ${verdict.className}`, `${verdict.mark} ${verdict.label}`);
+  if (status !== 'correct' && reason) line.textContent += `: ${reason}`;
+  return line;
 }
 
-export function createWorksheet({ panel, output, getSql, onSessionEnded, focusEditor }) {
-  let timer = null;
-  let busy = false;
+// Whether the text is one query that reads data, so running it can be
+// checked against the question. The gateway checks this again properly.
+export function looksLikeSelect(sql) {
+  const text = sql
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(--\s|#)[^\n]*/g, ' ')
+    .trim();
+  return /^(\(\s*)*(SELECT|WITH|TABLE)\b/i.test(text);
+}
 
-  function render(data) {
-    panel.replaceChildren();
-    if (!data.practical || data.questions.length === 0) {
-      panel.hidden = true;
+export function createWorksheet({
+  rail,
+  card,
+  submitButton,
+  output,
+  getSql,
+  setSql,
+  focusEditor,
+  onQuestionDatabase,
+  onSessionEnded,
+}) {
+  let timer = null;
+  let data = { practical: null, questions: [] };
+  let selectedId = null;
+  // What the student typed for each question, kept while they move between
+  // questions in the same box.
+  const drafts = new Map();
+  // The SQL that was last checked correct for the selected question; Submit
+  // is offered while the box still holds exactly that text.
+  let checked = null;
+  let submitting = false;
+
+  const selected = () => data.questions.find((q) => q.id === selectedId) ?? null;
+
+  function defaultQuestion() {
+    const open = data.questions.filter((q) => !q.locked);
+    return open.find((q) => q.status !== 'correct') ?? open[open.length - 1] ?? null;
+  }
+
+  function updateSubmit() {
+    const question = selected();
+    const ready = Boolean(question && checked && checked.questionId === question.id && checked.sql === getSql());
+    submitButton.hidden = !ready;
+    if (ready) {
+      submitButton.textContent =
+        question.status === 'correct' ? `✓ Submit again` : `✓ Submit answer ${question.number}`;
+    }
+  }
+
+  function renderRail() {
+    rail.replaceChildren();
+    const done = data.questions.filter((q) => q.status === 'correct').length;
+    const head = el('div', 'rail-head');
+    head.append(el('span', 'rail-title', data.practical.title));
+    const meter = el('div', 'meter');
+    meter.setAttribute('role', 'progressbar');
+    meter.setAttribute('aria-valuemin', '0');
+    meter.setAttribute('aria-valuemax', String(data.questions.length));
+    meter.setAttribute('aria-valuenow', String(done));
+    meter.setAttribute('aria-label', 'Questions complete');
+    const fill = el('span', 'meter-fill');
+    fill.style.width = `${data.questions.length ? (100 * done) / data.questions.length : 0}%`;
+    meter.append(fill);
+    head.append(meter, el('span', 'rail-count', `${done} of ${data.questions.length} done`));
+    rail.append(head);
+
+    const tiles = el('ol', 'tiles');
+    for (const question of data.questions) {
+      const item = el('li');
+      const tile = el('button', 'tile', String(question.number));
+      tile.type = 'button';
+      if (question.locked) {
+        tile.classList.add('locked');
+        tile.disabled = true;
+        tile.title = `Opens when question ${question.number - 1} is correct`;
+        tile.setAttribute('aria-label', `Question ${question.number}, locked`);
+      } else if (question.status === 'correct') {
+        tile.classList.add('done');
+        tile.setAttribute('aria-label', `Question ${question.number}, done`);
+      } else {
+        tile.setAttribute('aria-label', `Question ${question.number}, open`);
+      }
+      if (question.id === selectedId) {
+        tile.classList.add('current');
+        tile.setAttribute('aria-current', 'step');
+      }
+      tile.addEventListener('click', () => select(question.id));
+      item.append(tile);
+      tiles.append(item);
+    }
+    rail.append(tiles);
+  }
+
+  function renderCard() {
+    card.replaceChildren();
+    const question = selected();
+    if (!question) {
+      card.hidden = true;
       return;
     }
-    panel.hidden = false;
-    const head = el('div', 'worksheet-head');
-    head.append(el('h2', '', data.practical.title));
-    const done = data.questions.filter((q) => q.submittedAt).length;
-    const right = data.questions.filter((q) => q.status === 'correct').length;
-    head.append(el('span', 'muted small', `${right} of ${data.questions.length} correct · ${done} answered`));
-    panel.append(head);
-    panel.append(
-      el('p', 'muted small', 'Do the questions in order: each one opens when the one before it is correct. Write your query in the box below, then press Submit next to the question.'),
-    );
-    const list = el('ul', 'questions');
-    for (const question of data.questions) {
-      if (question.locked) {
-        const item = el('li', 'question locked');
-        const body = el('div', 'question-text');
-        const prompt = el('span');
-        prompt.append(el('strong', '', `Q${question.number}. `), document.createTextNode('🔒 Locked'));
-        body.append(prompt);
-        item.append(body, el('span', 'question-state', `Opens when question ${question.number - 1} is correct`));
-        list.append(item);
-        continue;
+    card.hidden = false;
+    card.classList.toggle('done', question.status === 'correct');
+    const top = el('div', 'question-top');
+    top.append(el('span', 'question-number', `Question ${question.number} of ${data.questions.length}`));
+    const chip = el('button', 'db-chip', question.database);
+    chip.type = 'button';
+    chip.title = `This question runs in ${question.database}. Click to use it.`;
+    chip.addEventListener('click', () => {
+      onQuestionDatabase(question.database);
+      focusEditor();
+    });
+    top.append(chip);
+    if (question.status === 'correct') top.append(el('span', 'badge badge-done', '✓ Completed'));
+    card.append(top);
+    card.append(el('p', 'question-prompt', question.prompt));
+
+    if (question.status === 'correct' && question.answer) {
+      const answer = el('div', 'your-answer');
+      answer.append(el('span', 'your-answer-label', 'Your answer'), el('pre', 'sql', question.answer));
+      card.append(answer);
+      const next = data.questions.find((q) => q.number === question.number + 1 && !q.locked);
+      if (next) {
+        const button = el('button', 'ghost next', `Next: question ${next.number} →`);
+        button.type = 'button';
+        button.addEventListener('click', () => select(next.id));
+        card.append(button);
+      } else if (data.questions.every((q) => q.status === 'correct')) {
+        card.append(el('p', 'all-done', '🎉 You have finished every question in this practical.'));
       }
-      const item = el('li', question.submittedAt ? 'question answered' : 'question');
-      const body = el('div', 'question-text');
-      const prompt = el('span');
-      prompt.append(el('strong', '', `Q${question.number}. `), document.createTextNode(question.prompt));
-      body.append(prompt);
-      body.append(el('span', 'question-db', `in ${question.database}`));
-      const side = el('div', 'question-side');
-      const verdict = VERDICTS[question.status];
-      side.append(
-        verdict
-          ? el('span', `question-state ${verdict.className}`, `${verdict.mark} ${verdict.label}`)
-          : el('span', 'question-state', 'Not submitted'),
+    } else {
+      card.append(
+        el('p', 'question-help muted small', 'Write your query below and press Run. When the result is right, press Submit to save it and go on.'),
       );
-      if (question.submittedAt) side.lastChild.title = `Last submitted ${timeOf(question.submittedAt)}`;
-      const button = el('button', '', question.submittedAt ? 'Submit again' : 'Submit');
-      button.type = 'button';
-      button.addEventListener('click', () => submit(question, button));
-      side.append(button);
-      item.append(body, side);
-      list.append(item);
     }
-    panel.append(list);
+  }
+
+  function render() {
+    if (!data.practical || data.questions.length === 0) {
+      rail.hidden = true;
+      card.hidden = true;
+      rail.replaceChildren();
+      card.replaceChildren();
+      selectedId = null;
+      checked = null;
+      updateSubmit();
+      return;
+    }
+    rail.hidden = false;
+    renderRail();
+    renderCard();
+    updateSubmit();
+  }
+
+  // Shows another question in the same SQL box: what was typed for the old
+  // question is kept, and the box gets what was typed for the new one.
+  function select(questionId, { keepText = false } = {}) {
+    const previous = selected();
+    if (previous && previous.id === questionId) return;
+    if (previous) drafts.set(previous.id, getSql());
+    selectedId = questionId;
+    checked = null;
+    const question = selected();
+    if (question && !keepText) setSql(drafts.get(question.id) ?? '');
+    if (question) onQuestionDatabase(question.database);
+    render();
+    focusEditor();
+  }
+
+  function apply(next) {
+    data = next;
+    const current = selected();
+    if (current && !current.locked) {
+      render();
+      return;
+    }
+    const fallback = defaultQuestion();
+    if (!fallback) {
+      selectedId = null;
+      render();
+      return;
+    }
+    // On the first load, keep whatever is already typed in the box.
+    select(fallback.id, { keepText: selectedId === null });
   }
 
   async function refresh() {
     try {
-      render(await api('/api/worksheet'));
+      apply(await api('/api/worksheet'));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         stop();
@@ -105,25 +232,48 @@ export function createWorksheet({ panel, output, getSql, onSessionEnded, focusEd
     }
   }
 
-  async function submit(question, button) {
-    if (busy) return;
-    const sql = getSql();
-    if (sql.trim() === '') {
-      output.prepend(renderFailure('', `Type your answer to question ${question.number} in the box first.`));
-      focusEditor();
-      return;
-    }
-    busy = true;
-    button.disabled = true;
-    button.classList.add('busy');
+  // The open question a run should be checked against, or null.
+  function activeQuestion() {
+    const question = selected();
+    return question && !question.locked ? question : null;
+  }
+
+  // Called by the console after a checked run of the selected question.
+  function runChecked(question, sql, verdict) {
+    if (question.id !== selectedId) return;
+    checked = verdict?.status === 'correct' ? { questionId: question.id, sql } : null;
+    updateSubmit();
+  }
+
+  function textChanged() {
+    if (checked) updateSubmit();
+  }
+
+  async function submit() {
+    const question = selected();
+    if (!question || !checked || submitting) return;
+    const sql = checked.sql;
+    submitting = true;
+    submitButton.disabled = true;
+    submitButton.classList.add('busy');
     try {
       const result = await api('/api/submit', { method: 'POST', body: { questionId: question.id, sql } });
-      const block = renderRun({ sql, results: result.results });
-      const line = verdictLine(result.verdict?.status, result.verdict?.reason);
-      if (line) block.prepend(line);
-      block.prepend(el('p', 'answer-label', `Answer to question ${question.number}`));
+      const status = result.verdict?.status;
+      const block = el('article', 'run submitted');
+      if (status === 'correct') {
+        block.append(el('p', 'verdict verdict-correct', `✓ Question ${question.number} submitted`));
+      } else {
+        // The data changed between Run and Submit, or the teacher re-checked.
+        const line = verdictLine(status, result.verdict?.reason);
+        if (line) block.append(line);
+      }
       output.prepend(block);
-      await refresh();
+      checked = null;
+      const next = await api('/api/worksheet');
+      data = next;
+      const following = data.questions.find((q) => q.number === question.number + 1 && !q.locked);
+      if (status === 'correct' && following) select(following.id);
+      else apply(next);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         stop();
@@ -134,12 +284,15 @@ export function createWorksheet({ panel, output, getSql, onSessionEnded, focusEd
       // The practical may have ended or the worksheet changed.
       if (error instanceof ApiError && (error.status === 404 || error.status === 409)) await refresh();
     } finally {
-      busy = false;
-      button.disabled = false;
-      button.classList.remove('busy');
+      submitting = false;
+      submitButton.disabled = false;
+      submitButton.classList.remove('busy');
+      updateSubmit();
       focusEditor();
     }
   }
+
+  submitButton.addEventListener('click', submit);
 
   function onVisibility() {
     if (document.visibilityState === 'visible') refresh();
@@ -158,9 +311,10 @@ export function createWorksheet({ panel, output, getSql, onSessionEnded, focusEd
     if (timer) clearInterval(timer);
     timer = null;
     document.removeEventListener('visibilitychange', onVisibility);
-    panel.replaceChildren();
-    panel.hidden = true;
+    data = { practical: null, questions: [] };
+    drafts.clear();
+    render();
   }
 
-  return { start, stop, refresh };
+  return { start, stop, refresh, activeQuestion, runChecked, textChanged };
 }

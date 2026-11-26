@@ -1,7 +1,18 @@
-import { defaultKeymap, history as undoHistory, historyKeymap, insertNewlineAndIndent } from '@codemirror/commands';
+import { defaultKeymap, history as undoHistory, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { MySQL, sql } from '@codemirror/lang-sql';
-import { bracketMatching, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language';
-import { EditorState, Prec } from '@codemirror/state';
+import {
+  bracketMatching,
+  getIndentation,
+  getIndentUnit,
+  HighlightStyle,
+  IndentContext,
+  indentOnInput,
+  indentString,
+  indentUnit,
+  matchBrackets,
+  syntaxHighlighting,
+} from '@codemirror/language';
+import { countColumn, EditorSelection, EditorState, Prec } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 
@@ -18,23 +29,74 @@ const sqlHighlight = HighlightStyle.define([
 
 const editorTheme = EditorView.theme({
   '&': { fontSize: '16px', backgroundColor: 'var(--editor-bg)', color: 'var(--text)' },
-  '.cm-content': { fontFamily: 'var(--mono)', padding: '10px 0', caretColor: 'var(--text)' },
+  '.cm-content': { fontFamily: 'var(--mono)', padding: '12px 0', minHeight: '120px', caretColor: 'var(--text)' },
   '.cm-line': { padding: '0 12px' },
   '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { minHeight: '96px', maxHeight: '40vh', overflow: 'auto' },
+  '.cm-scroller': { maxHeight: '45vh', overflow: 'auto' },
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'var(--selection) !important' },
   '.cm-cursor': { borderLeftColor: 'var(--text)', borderLeftWidth: '2px' },
   '.cm-placeholder': { color: 'var(--muted)' },
   '.cm-matchingBracket': { backgroundColor: 'var(--bracket)', outline: 'none' },
 });
 
+// Enter starts a new line indented like the line before it. The SQL
+// language only knows indentation inside brackets (it says 0 everywhere
+// else), so on its own it would drop the indentation the student typed after
+// the first line. After an opening bracket the next line goes a step
+// deeper, and the bracket rule wins when it is deeper still;
+// after a line that ends a statement (;) the bracket rule alone decides.
+function newlineKeepIndent(view) {
+  const { state } = view;
+  const changes = state.changeByRange((range) => {
+    const line = state.doc.lineAt(range.from);
+    const before = state.sliceDoc(line.from, range.from);
+    // Whitespace around the cursor is replaced by the new indentation.
+    const from = line.from + before.replace(/\s+$/, '').length;
+    const after = state.sliceDoc(range.to, state.doc.lineAt(range.to).to);
+    const to = range.to + (after.length - after.replace(/^\s+/, '').length);
+    const cx = new IndentContext(state, { simulateBreak: from });
+    const language = getIndentation(cx, from) ?? 0;
+    const own = countColumn(/^\s*/.exec(line.text)[0], state.tabSize);
+    const endsStatement = /;\s*$/.test(before);
+    // A line that opens a bracket indents the next one a step deeper.
+    const opens = /[([{]\s*$/.test(before) ? getIndentUnit(state) : 0;
+    const indent = endsStatement ? language : Math.max(language, own + opens);
+    const insert = `\n${indentString(state, indent)}`;
+    return { changes: { from, to, insert }, range: EditorSelection.cursor(from + insert.length) };
+  });
+  view.dispatch(changes, { scrollIntoView: true, userEvent: 'input' });
+  return true;
+}
+
+// A closing bracket typed at the start of a line lines up with the line
+// that opened the bracket. (The SQL language does not do this itself.)
+const dedentClosingBracket = EditorView.inputHandler.of((view, from, to, text) => {
+  if (!/^[)\]}]$/.test(text)) return false;
+  const { state } = view;
+  const line = state.doc.lineAt(from);
+  if (state.sliceDoc(line.from, from).trim() !== '') return false;
+  const typed = state.update({ changes: { from, to, insert: text } }).state;
+  const match = matchBrackets(typed, from + 1, -1);
+  if (!match?.matched || !match.end) return false;
+  const opener = typed.doc.lineAt(match.end.from);
+  const indent = countColumn(/^\s*/.exec(opener.text)[0], state.tabSize);
+  const insert = indentString(state, indent) + text;
+  view.dispatch({
+    changes: { from: line.from, to, insert },
+    selection: { anchor: line.from + insert.length },
+    userEvent: 'input.type',
+  });
+  return true;
+});
+
 // Creates the SQL input. onRun receives the full text; history is an object
 // with previous(current) / next(current) that returns text or null.
-// Enter always starts a new (indented) line; Ctrl+Enter, or Cmd+Enter on a
+// Enter always starts a new line, indented like the one before; Tab and
+// Shift+Tab indent and unindent; Ctrl+Enter, or Cmd+Enter on a
 // Mac, runs everything in the box.
 export function createEditor(
   parent,
-  { onRun, history, placeholderText = 'Type an SQL statement, e.g. SHOW TABLES;' },
+  { onRun, onChange, history, placeholderText = 'Type an SQL statement, e.g. SHOW TABLES;' },
 ) {
   const setText = (view, text) => {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
@@ -47,7 +109,7 @@ export function createEditor(
 
   const consoleKeys = keymap.of([
     { key: 'Mod-Enter', run },
-    { key: 'Enter', run: insertNewlineAndIndent, shift: insertNewlineAndIndent },
+    { key: 'Enter', run: newlineKeepIndent, shift: newlineKeepIndent },
     {
       key: 'ArrowUp',
       run: (view) => {
@@ -83,6 +145,7 @@ export function createEditor(
         undoHistory(),
         drawSelection(),
         indentOnInput(),
+        dedentClosingBracket,
         bracketMatching(),
         sql({ dialect: MySQL }),
         syntaxHighlighting(sqlHighlight),
@@ -90,7 +153,12 @@ export function createEditor(
         placeholder(placeholderText),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ 'aria-label': 'SQL statement', spellcheck: 'false', autocapitalize: 'off' }),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
+        indentUnit.of('  '),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged && onChange) onChange(update.state.doc.toString());
+        }),
+        // Tab indents. Escape then Tab still moves focus out of the box.
+        keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
       ],
     }),
   });
