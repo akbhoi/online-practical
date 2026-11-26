@@ -30,7 +30,8 @@ MYSQL_CNF_TARGET="/etc/mysql/mysql.conf.d/zz-mysql-console.cnf"
 log() { printf '\n==> %s\n' "$*"; }
 
 for required in "${REPO_DIR}/gateway/package.json" "${REPO_DIR}/infra/vm/mysql-console.cnf" \
-  "${REPO_DIR}/infra/vm/idle-stop.sh"; do
+  "${REPO_DIR}/infra/vm/idle-stop.sh" "${REPO_DIR}/infra/vm/mysql-console-idle-stop.service" \
+  "${REPO_DIR}/infra/vm/mysql-console-idle-stop.timer"; do
   if [[ ! -f "${required}" ]]; then
     echo "Missing ${required}. Copy both gateway/ and infra/ to the VM first." >&2
     exit 1
