@@ -408,7 +408,9 @@ export class ProgressStore {
   async runningSession() {
     if (this.sessionCache && Date.now() - this.sessionCachedAt < SESSION_CACHE_MS) return this.sessionCache.value;
     const [rows] = await this.pool.query(
-      `SELECT session_id, title, worksheet_id, started_at, ended_at FROM ${this.t.sessions} WHERE running = 1`,
+      `SELECT s.session_id, s.title, s.worksheet_id, s.started_at, s.ended_at, w.title AS worksheet_title
+         FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
+        WHERE s.running = 1`,
     );
     const value = rows.length > 0 ? this.sessionRow(rows[0]) : null;
     this.sessionCache = { value };
@@ -618,7 +620,7 @@ export class ProgressStore {
     const { session, questions } = await this.runningWorksheet();
     if (!session) return { practical: null, questions: [] };
     const [rows] = await this.pool.query(
-      `SELECT question_id, submitted_at, status FROM ${this.t.answers} WHERE session_id = ? AND student_id = ?`,
+      `SELECT question_id, submitted_at, status, sql_text FROM ${this.t.answers} WHERE session_id = ? AND student_id = ?`,
       [session.id, studentId],
     );
     const submitted = new Map(rows.map((r) => [r.question_id, r]));
@@ -635,16 +637,18 @@ export class ProgressStore {
           locked,
           submittedAt: submitted.get(q.id)?.submitted_at ?? null,
           status: submitted.get(q.id)?.status ?? null,
+          // The student's own saved answer, shown back to them for reference.
+          answer: submitted.get(q.id)?.sql_text ?? null,
         };
       }),
     };
   }
 
-  // Checks and stores a student's answer, then returns what the console
-  // shows: the query's own result (like running it) and whether it is right.
-  async submitAnswer(studentId, questionId, sql) {
+  // The question a student may answer now: on the running worksheet and not
+  // locked behind an earlier question that is not yet correct.
+  async answerableQuestion(studentId, questionId, sql) {
     const { session, questions } = await this.runningWorksheet();
-    if (!session) throw new ConflictError('No practical is running right now, so answers cannot be submitted.');
+    if (!session) throw new ConflictError('No practical is running right now, so answers cannot be checked.');
     const question = questions.find((q) => q.id === questionId);
     if (!question) throw new NotFoundError('That question is not on the current worksheet. Reload the page.');
     const firstOpen = await this.firstOpenQuestion(session.id, studentId, questions);
@@ -657,16 +661,12 @@ export class ProgressStore {
     if (sql.length > ANSWER_SQL_LENGTH) {
       throw new ValidationError(`An answer can be at most ${ANSWER_SQL_LENGTH} characters long`);
     }
+    return { session, question };
+  }
 
-    const verdict = await this.check(studentId, question, sql);
-    await this.pool.query(
-      `INSERT INTO ${this.t.answers} (session_id, question_id, student_id, sql_text, status, reason)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE sql_text = VALUES(sql_text), status = VALUES(status), reason = VALUES(reason),
-           attempts = attempts + 1, submitted_at = NOW()`,
-      [session.id, question.id, studentId, sql.trim(), verdict.status, verdict.reason],
-    );
-
+  // What the console shows for a checked answer: the query's own result
+  // (like running it) and whether it is right.
+  answerResponse(question, sql, verdict) {
     const response = {
       results: [],
       question: { id: question.id, number: question.position },
@@ -694,6 +694,32 @@ export class ProgressStore {
         message: verdict.reason,
       });
     }
+    return response;
+  }
+
+  // Runs a student's query for a question and says whether it is right,
+  // without saving it as their answer. The student presses Submit to save a
+  // correct answer and move on. The run goes into their query history.
+  async checkAnswer(studentId, questionId, sql) {
+    const { question } = await this.answerableQuestion(studentId, questionId, sql);
+    const verdict = await this.check(studentId, question, sql);
+    const response = this.answerResponse(question, sql, verdict);
+    await this.logRun({ studentId, sql, database: question.database, response, questionId: question.id });
+    return response;
+  }
+
+  // Checks and stores a student's answer.
+  async submitAnswer(studentId, questionId, sql) {
+    const { session, question } = await this.answerableQuestion(studentId, questionId, sql);
+    const verdict = await this.check(studentId, question, sql);
+    await this.pool.query(
+      `INSERT INTO ${this.t.answers} (session_id, question_id, student_id, sql_text, status, reason)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE sql_text = VALUES(sql_text), status = VALUES(status), reason = VALUES(reason),
+           attempts = attempts + 1, submitted_at = NOW()`,
+      [session.id, question.id, studentId, sql.trim(), verdict.status, verdict.reason],
+    );
+    const response = this.answerResponse(question, sql, verdict);
     response.results.push({
       kind: 'note',
       message: `Saved as your answer to question ${question.position}. You can submit again to replace it.`,

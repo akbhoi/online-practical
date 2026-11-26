@@ -46,8 +46,10 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   a student's database (or everyone's) to empty, deletes
   students, and switches "school network only" on or off.
 * **Progress tracking.** The teacher starts a practical session with a
-  worksheet; students see the questions above their SQL box and submit a
-  query as each answer. An answer counts as correct when it returns the same
+  worksheet; students pick a question from numbered tiles (green when done),
+  see it in large type above their SQL box, and press Run: a SELECT for the
+  question is checked straight away, and when it is right a Submit button
+  saves it and moves on to the next question. An answer counts as correct when it returns the same
   rows as the teacher's answer query, so any correct SQL scores. Students see
   ✓ or ✗ (with the reason, e.g. "2 column(s) instead of 1") straight away and
   can try again; they never see the teacher's query. Questions open one at a

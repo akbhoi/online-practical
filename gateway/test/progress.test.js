@@ -48,6 +48,7 @@ async function ok(path, body) {
 
 const query = (roll, sql, database) => ok('/v1/student/query', { studentId: roll, sql, ip: IP, database });
 const submit = (roll, questionId, sql) => call('/v1/student/submit', { studentId: roll, questionId, sql, ip: IP });
+const check = (roll, questionId, sql) => call('/v1/student/check', { studentId: roll, questionId, sql, ip: IP });
 
 async function cleanAdminTables() {
   await pool.query(`DELETE FROM ${mysql.escapeId(ADMIN_DB)}.practical_sessions`);
@@ -193,9 +194,26 @@ describe('progress tracking', () => {
     assert.equal(view.practical.title, 'XII-A Practical 3');
     assert.deepEqual(
       view.questions.map((x) => Object.keys(x).sort()),
-      Array(3).fill(['database', 'id', 'locked', 'number', 'prompt', 'status', 'submittedAt']),
+      Array(3).fill(['answer', 'database', 'id', 'locked', 'number', 'prompt', 'status', 'submittedAt']),
     );
     assert.ok(!JSON.stringify(view).includes('SAL > 50000'));
+  });
+
+  it('checks a run without saving it as the answer', async () => {
+    const wrong = await check(ROLL_A, q.over, 'SELECT ENAME, SAL FROM EMP WHERE SAL > 50000');
+    assert.equal(wrong.status, 200, JSON.stringify(wrong.body));
+    assert.deepEqual(wrong.body.verdict, { status: 'wrong', reason: '2 column(s) instead of 1' });
+    const right = await check(ROLL_A, q.over, 'SELECT ENAME FROM EMP WHERE SAL > 50000');
+    assert.deepEqual(right.body.verdict, { status: 'correct', reason: null });
+    assert.equal(right.body.results.length, 1);
+    assert.equal(right.body.results[0].rowCount, 2);
+    const view = await ok('/v1/student/worksheet', { studentId: ROLL_A, ip: IP });
+    assert.deepEqual([view.questions[0].status, view.questions[0].answer], [null, null]);
+    assert.deepEqual(view.questions.map((x) => x.locked), [false, true, true]);
+    const ahead = await check(ROLL_A, q.ordered, 'SELECT ENAME, SAL FROM EMP');
+    assert.equal(ahead.status, 409);
+    const { history } = await ok('/v1/teacher/student-activity', { sessionId: session.id, roll: ROLL_A });
+    assert.ok(history.some((h) => h.sql === 'SELECT ENAME FROM EMP WHERE SAL > 50000'));
   });
 
   it('marks any query with the right result as correct and tells the student', async () => {
@@ -209,6 +227,7 @@ describe('progress tracking', () => {
     const again = await ok('/v1/student/worksheet', { studentId: ROLL_A, ip: IP });
     assert.ok(again.questions[0].submittedAt);
     assert.equal(again.questions[0].status, 'correct');
+    assert.equal(again.questions[0].answer, "select ename as name from emp where sal >= 80000 and ename <> 'x';");
     assert.deepEqual([again.questions[1].submittedAt, again.questions[1].status], [null, null]);
   });
 

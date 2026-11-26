@@ -178,12 +178,16 @@ only allows the page to talk to `VITE_API_BASE`.
    query (read-only) and refuses the worksheet if one fails, listing which.
 2. **Start of class.** Under **Practical session**, type a title (for example
    *XII-A Practical 4*), pick the worksheet and press **Start practical**.
-   Within a minute every student sees the questions above their SQL box. They
-   write a query, press **Submit** next to the question, and see their query's
-   result with **✓ Correct** or **✗ Not right yet** and the reason (for example
-   "2 column(s) instead of 1" or "Right rows in the wrong order"). They never
-   see your answer query. They can submit again; the latest answer counts and
-   attempts are counted. Questions open **in order**: question 2 stays locked
+   Within a minute every student sees numbered question tiles on the left and
+   the chosen question in large type above their SQL box. They write a query
+   and press **Run**: a SELECT in the question's database shows its result
+   with **✓ Correct** or **✗ Not right yet** and the reason (for example
+   "2 column(s) instead of 1" or "Right rows in the wrong order"). Runs are
+   not saved as answers. Once a run is correct, a **Submit** button appears
+   next to Run; it saves the answer, turns the tile green and opens the next
+   question. A finished question shows the student's own answer for
+   reference. They never see your answer query. They can submit again; the
+   latest answer counts and submits are counted as attempts. Questions open **in order**: question 2 stays locked
    (its text hidden) until question 1 is correct, and so on. The gateway
    enforces this, not just the page.
 3. **During class.** The table under the session refreshes every 15 seconds:

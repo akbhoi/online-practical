@@ -4,7 +4,7 @@ import { changesDatabases, fillDatabaseSelect } from './database-picker.js';
 import { createEditor, showModifierKeys } from './editor.js';
 import { createHistory } from './history.js';
 import { renderFailure, renderRun } from './render.js';
-import { createWorksheet } from './worksheet.js';
+import { createWorksheet, looksLikeSelect, verdictLine } from './worksheet.js';
 
 const views = {
   loading: document.getElementById('loading-view'),
@@ -26,11 +26,17 @@ const loginSubmit = document.getElementById('login-submit');
 let editor = null;
 let history = null;
 const worksheet = createWorksheet({
-  panel: document.getElementById('worksheet'),
+  rail: document.getElementById('q-rail'),
+  card: document.getElementById('question-card'),
+  submitButton: document.getElementById('submit'),
   output,
   getSql: () => editor?.getText() ?? '',
-  onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
+  setSql: (text) => editor?.setText(text),
   focusEditor: () => editor?.focus(),
+  onQuestionDatabase: (database) => {
+    if (database && database !== currentDatabase) setDatabase(database);
+  },
+  onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
 });
 let running = false;
 // Database the next query runs in (null: none selected) and the lists the
@@ -95,11 +101,47 @@ function startConsole(me) {
   history = createHistory(me.roll);
   output.replaceChildren();
   document.getElementById('editor').replaceChildren();
-  editor = createEditor(document.getElementById('editor'), { onRun: runSql, history });
+  editor = createEditor(document.getElementById('editor'), {
+    onRun: runSql,
+    onChange: () => worksheet.textChanged(),
+    history,
+  });
   show('console');
   editor.focus();
   loadDatabases();
   worksheet.start();
+}
+
+// A SELECT for the open practical question, in that question's database, is
+// checked against it: the student sees the result and whether it is right.
+// Anything else (SHOW TABLES, DESCRIBE, a query in another database) runs as
+// a normal console query.
+async function runForQuestion(question, sql) {
+  const result = await api('/api/check', { method: 'POST', body: { questionId: question.id, sql } });
+  const block = renderRun({ sql, results: result.results });
+  const line = verdictLine(result.verdict?.status, result.verdict?.reason);
+  if (line) {
+    if (result.verdict.status === 'correct') line.textContent += ' · press Submit to save it and go on';
+    block.prepend(line);
+  }
+  block.prepend(el('p', 'answer-label', `Checked against question ${question.number}`));
+  output.prepend(block);
+  worksheet.runChecked(question, sql, result.verdict);
+}
+
+async function runConsole(sql, { keepText }) {
+  const result = await api('/api/query', { method: 'POST', body: { sql, database: currentDatabase ?? undefined } });
+  output.prepend(renderRun({ sql, results: result.results }));
+  if (result.database !== undefined) setDatabase(result.database);
+  if (!keepText) editor.setText('');
+  if (changesDatabases(sql)) await loadDatabases();
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.textContent = text;
+  return node;
 }
 
 async function runSql(sql) {
@@ -112,12 +154,19 @@ async function runSql(sql) {
   runButton.disabled = true;
   runButton.classList.add('busy');
   history.add(sql);
+  const question = worksheet.activeQuestion();
   try {
-    const result = await api('/api/query', { method: 'POST', body: { sql, database: currentDatabase ?? undefined } });
-    output.prepend(renderRun({ sql, results: result.results }));
-    if (result.database !== undefined) setDatabase(result.database);
-    editor.setText('');
-    if (changesDatabases(sql)) await loadDatabases();
+    if (question && looksLikeSelect(sql) && currentDatabase === question.database) {
+      await runForQuestion(question, sql);
+    } else {
+      // During a practical the text stays in the box, to build the answer on.
+      await runConsole(sql, { keepText: question !== null });
+      if (question && looksLikeSelect(sql)) {
+        output.firstElementChild?.append(
+          el('p', 'note', `Not checked: question ${question.number} runs in ${question.database}. Pick it in the Database list to check your answer.`),
+        );
+      }
+    }
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       showLogin('Your session has ended. Please log in again.');
@@ -125,6 +174,9 @@ async function runSql(sql) {
     }
     // Keep the statement in the editor so the student can try again.
     output.prepend(renderFailure(sql, error.message));
+    if (question && error instanceof ApiError && (error.status === 404 || error.status === 409)) {
+      await worksheet.refresh();
+    }
   } finally {
     running = false;
     runButton.disabled = false;
