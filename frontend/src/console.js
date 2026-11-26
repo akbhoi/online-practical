@@ -4,6 +4,7 @@ import { changesDatabases, fillDatabaseSelect } from './database-picker.js';
 import { createEditor, showModifierKeys } from './editor.js';
 import { createHistory } from './history.js';
 import { renderFailure, renderRun } from './render.js';
+import { createWorksheet } from './worksheet.js';
 
 const views = {
   loading: document.getElementById('loading-view'),
@@ -24,6 +25,13 @@ const loginSubmit = document.getElementById('login-submit');
 
 let editor = null;
 let history = null;
+const worksheet = createWorksheet({
+  panel: document.getElementById('worksheet'),
+  output,
+  getSql: () => editor?.getText() ?? '',
+  onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
+  focusEditor: () => editor?.focus(),
+});
 let running = false;
 // Database the next query runs in (null: none selected) and the lists the
 // picker offers.
@@ -70,6 +78,7 @@ async function loadDatabases() {
 }
 
 function showLogin(message) {
+  worksheet.stop();
   editor = null;
   output.replaceChildren();
   document.getElementById('editor').replaceChildren();
@@ -90,6 +99,7 @@ function startConsole(me) {
   show('console');
   editor.focus();
   loadDatabases();
+  worksheet.start();
 }
 
 async function runSql(sql) {
