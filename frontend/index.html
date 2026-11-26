@@ -38,13 +38,13 @@
             <button type="button" class="icon" id="refresh-databases" title="Refresh the list of databases" aria-label="Refresh the list of databases">↻</button>
           </span>
           <span class="keys">
-            <kbd>Enter</kbd> runs a statement ending in <code>;</code> · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line ·
+            <kbd class="mod-key">Ctrl</kbd>+<kbd>Enter</kbd> runs · <kbd>Enter</kbd> new line ·
             <kbd>↑</kbd>/<kbd>↓</kbd> history
           </span>
         </div>
         <div id="editor" class="editor"></div>
         <div class="editor-actions">
-          <button type="button" class="primary" id="run">Run <span class="shortcut">Ctrl+Enter</span></button>
+          <button type="button" class="primary" id="run">Run <span class="shortcut"><span class="mod-key">Ctrl</span>+Enter</span></button>
           <button type="button" id="clear">Clear output</button>
           <span class="examples">Try:
             <button type="button" class="example">SHOW DATABASES;</button>
