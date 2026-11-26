@@ -1,0 +1,41 @@
+// Writes dist/_headers for Cloudflare Pages with a strict Content Security
+// Policy. connect-src must name the API origin, which is only known at build
+// time (VITE_API_BASE), so the file is generated rather than committed.
+import { writeFileSync } from 'node:fs';
+import { loadEnv } from 'vite';
+
+const env = { ...loadEnv('production', process.cwd(), 'VITE_'), ...process.env };
+const apiBase = env.VITE_API_BASE;
+if (!apiBase) {
+  console.error('VITE_API_BASE is not set; cannot write the Content Security Policy.');
+  process.exit(1);
+}
+let apiOrigin;
+try {
+  apiOrigin = new URL(apiBase).origin;
+} catch {
+  console.error(`VITE_API_BASE is not a valid URL: ${apiBase}`);
+  process.exit(1);
+}
+
+const csp = [
+  "default-src 'self'",
+  "script-src 'self'",
+  // CodeMirror injects its own <style> elements.
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  `connect-src ${apiOrigin}`,
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+].join('; ');
+
+const headers = `/*
+  Content-Security-Policy: ${csp}
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+`;
+writeFileSync(new URL('../dist/_headers', import.meta.url), headers);
+console.log(`Wrote dist/_headers (API origin ${apiOrigin})`);

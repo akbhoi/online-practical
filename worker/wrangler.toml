@@ -1,0 +1,27 @@
+# Cloudflare Worker for the MySQL practice console.
+# Deploy: npx wrangler deploy   (see docs/SETUP.md, step 5)
+name = "mysql-console-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+# Serve the API on its own subdomain of your zone, e.g. sql-api.example.com.
+# Replace both values before deploying.
+routes = [
+  { pattern = "sql-api.example.com", custom_domain = true }
+]
+
+[vars]
+# Exact origin of the Cloudflare Pages front end (no trailing slash).
+ALLOWED_ORIGIN = "https://sql.example.com"
+# Public hostname of the Cloudflare Tunnel that leads to the query gateway.
+GATEWAY_URL = "https://sql-gw.example.com"
+
+# Secrets (set with `npx wrangler secret put NAME`, never in this file):
+#   SESSION_SECRET           random, 32+ characters
+#   GATEWAY_SHARED_SECRET    same value as GATEWAY_SHARED_SECRET on the VM
+#   CF_ACCESS_CLIENT_ID      Cloudflare Access service token ID
+#   CF_ACCESS_CLIENT_SECRET  Cloudflare Access service token secret
+
+[observability]
+enabled = true

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MySQL Practice Console</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand"><span class="logo" aria-hidden="true">▣</span> MySQL Practice Console</div>
+      <div class="who" id="who" hidden>
+        <span id="who-roll"></span>
+        <span class="db-chip" title="Current database" id="who-db"></span>
+        <button type="button" class="link" id="logout">Log out</button>
+      </div>
+    </header>
+
+    <main id="login-view" class="center" hidden>
+      <form id="login-form" class="card narrow" autocomplete="on">
+        <h1>Student login</h1>
+        <label for="roll">Roll number</label>
+        <input id="roll" name="username" autocomplete="username" inputmode="text" required maxlength="20" />
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required />
+        <p class="form-error" id="login-error" role="alert" hidden></p>
+        <button type="submit" class="primary" id="login-submit">Log in</button>
+      </form>
+    </main>
+
+    <main id="console-view" class="console" hidden>
+      <section class="editor-panel" aria-label="SQL input">
+        <div class="editor-head">
+          <span class="prompt" id="prompt">mysql&gt;</span>
+          <span class="keys">
+            <kbd>Enter</kbd> runs a statement ending in <code>;</code> · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line ·
+            <kbd>↑</kbd>/<kbd>↓</kbd> history
+          </span>
+        </div>
+        <div id="editor" class="editor"></div>
+        <div class="editor-actions">
+          <button type="button" class="primary" id="run">Run <span class="shortcut">Ctrl+Enter</span></button>
+          <button type="button" id="clear">Clear output</button>
+          <span class="examples">Try:
+            <button type="button" class="example">SHOW TABLES;</button>
+            <button type="button" class="example">DESC EMP;</button>
+            <button type="button" class="example">SELECT * FROM STUDENT;</button>
+          </span>
+        </div>
+      </section>
+      <section class="output" id="output" aria-label="Results" aria-live="polite"></section>
+    </main>
+
+    <main id="loading-view" class="center"><p class="muted">Loading…</p></main>
+    <script type="module" src="/src/console.js"></script>
+  </body>
+</html>

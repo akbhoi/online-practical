@@ -1,0 +1,17 @@
+{
+  "name": "mysql-online-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Worker: student and teacher sessions, forwards requests to the query gateway.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261125.1",
+    "typescript": "5.9.3",
+    "wrangler": "4.168.0"
+  }
+}

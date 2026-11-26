@@ -1,0 +1,54 @@
+# MySQL settings for the practice console VM.
+# Installed as /etc/mysql/mysql.conf.d/zz-mysql-console.cnf so it is read
+# after Ubuntu's default mysqld.cnf and overrides it.
+# Sized for an e2-small (2 vCPU burst, 2 GB RAM) serving up to ~40 students.
+
+[mysqld]
+# Never listen on TCP. The gateway on the same VM connects over the Unix
+# socket, so port 3306 is not open on any interface at all.
+skip_networking = ON
+socket = /var/run/mysqld/mysqld.sock
+
+# Table names are case-insensitive, like MySQL on the Windows PCs most school
+# labs use, so "select * from emp" and "SELECT * FROM EMP" both work.
+# MySQL 8 only accepts this when the data directory is initialised, which
+# provision.sh does.
+lower_case_table_names = 1
+
+# Default for every session. Students can raise it in their own session, so
+# the gateway also kills any statement that runs past its own timeout.
+max_execution_time = 10000
+
+# Up to 40 students x 3 connections each, plus the gateway's admin pool.
+max_connections = 160
+max_user_connections = 3
+wait_timeout = 900
+interactive_timeout = 900
+
+# Memory budget for 2 GB RAM.
+innodb_buffer_pool_size = 384M
+innodb_log_buffer_size = 16M
+performance_schema = OFF
+tmp_table_size = 16M
+max_heap_table_size = 16M
+sort_buffer_size = 1M
+join_buffer_size = 1M
+read_buffer_size = 256K
+read_rnd_buffer_size = 512K
+table_open_cache = 1000
+thread_cache_size = 32
+
+# The gateway reads table sizes from information_schema to enforce the
+# per-student storage quota, so those statistics must not be cached.
+information_schema_stats_expiry = 0
+
+# Students cannot read or write server files.
+secure_file_priv = NULL
+local_infile = OFF
+
+# Keep binary logs short; they only matter for point-in-time recovery.
+binlog_expire_logs_seconds = 259200
+
+character_set_server = utf8mb4
+collation_server = utf8mb4_0900_ai_ci
+default_time_zone = '+05:30'

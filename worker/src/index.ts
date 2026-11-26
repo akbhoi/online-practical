@@ -1,0 +1,239 @@
+import { callGateway, GatewayError, type GatewayEnv } from './gateway';
+import {
+  clearedCookie,
+  COOKIE_NAMES,
+  createSessionToken,
+  readCookie,
+  readSessionToken,
+  SESSION_SECONDS,
+  sessionCookie,
+  type Role,
+  type StudentSession,
+} from './session';
+
+export interface Env extends GatewayEnv {
+  /** Exact origin of the console front end, e.g. https://sql.example.com */
+  ALLOWED_ORIGIN: string;
+  /** At least 32 random characters; signs session cookies. */
+  SESSION_SECRET: string;
+}
+
+const MAX_BODY_BYTES = 512 * 1024;
+const MIN_SECRET_LENGTH = 32;
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function checkConfig(env: Env): void {
+  const missing: string[] = [];
+  if (!env.ALLOWED_ORIGIN) missing.push('ALLOWED_ORIGIN');
+  if (!env.GATEWAY_URL) missing.push('GATEWAY_URL');
+  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < MIN_SECRET_LENGTH) missing.push('SESSION_SECRET (32+ chars)');
+  if (!env.GATEWAY_SHARED_SECRET || env.GATEWAY_SHARED_SECRET.length < MIN_SECRET_LENGTH) {
+    missing.push('GATEWAY_SHARED_SECRET (32+ chars)');
+  }
+  if (Boolean(env.CF_ACCESS_CLIENT_ID) !== Boolean(env.CF_ACCESS_CLIENT_SECRET)) {
+    missing.push('both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET');
+  }
+  if (missing.length > 0) {
+    console.error(`Worker is missing configuration: ${missing.join(', ')}`);
+    throw new HttpError(500, 'The console is not configured yet. Tell your teacher.');
+  }
+}
+
+function corsHeaders(env: Env): Record<string, string> {
+  if (!env.ALLOWED_ORIGIN) return {};
+  return {
+    'access-control-allow-origin': env.ALLOWED_ORIGIN,
+    'access-control-allow-credentials': 'true',
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': 'content-type',
+    'access-control-max-age': '600',
+    vary: 'Origin',
+  };
+}
+
+function json(env: Env, status: number, payload: unknown, extraHeaders: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      ...corsHeaders(env),
+      ...extraHeaders,
+    },
+  });
+}
+
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+  const contentType = request.headers.get('content-type') ?? '';
+  if (!contentType.toLowerCase().startsWith('application/json')) {
+    throw new HttpError(415, 'Requests must be JSON');
+  }
+  const declared = Number(request.headers.get('content-length') ?? '0');
+  if (declared > MAX_BODY_BYTES) throw new HttpError(413, 'Request is too large');
+  const text = await request.text();
+  if (text.length > MAX_BODY_BYTES) throw new HttpError(413, 'Request is too large');
+  try {
+    const parsed: unknown = text === '' ? {} : JSON.parse(text);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not an object');
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new HttpError(400, 'Request body must be a JSON object');
+  }
+}
+
+function clientIp(request: Request): string {
+  return request.headers.get('cf-connecting-ip') ?? '';
+}
+
+async function requireSession<R extends Role>(request: Request, env: Env, role: R) {
+  const token = readCookie(request, COOKIE_NAMES[role]);
+  const session = token ? await readSessionToken(env.SESSION_SECRET, token, role) : null;
+  if (!session) {
+    throw new HttpError(401, role === 'teacher' ? 'Please log in as the teacher.' : 'Please log in again.');
+  }
+  return session as R extends 'student' ? StudentSession : Extract<typeof session, { role: 'teacher' }>;
+}
+
+function expiry(role: Role): number {
+  return Math.floor(Date.now() / 1000) + SESSION_SECONDS[role];
+}
+
+type Handler = (request: Request, env: Env) => Promise<Response>;
+
+const routes: Record<string, Handler> = {
+  'POST /api/login': async (request, env) => {
+    const body = await readJson(request);
+    const result = await callGateway<{ studentId: string; roll: string; name: string | null; database: string }>(
+      env,
+      '/v1/student/login',
+      { roll: body.roll, password: body.password, ip: clientIp(request) },
+    );
+    const session: StudentSession = { role: 'student', ...result, exp: expiry('student') };
+    const token = await createSessionToken(env.SESSION_SECRET, session);
+    return json(env, 200, { roll: result.roll, name: result.name, database: result.database }, {
+      'set-cookie': sessionCookie('student', token),
+    });
+  },
+
+  'POST /api/logout': async (_request, env) =>
+    json(env, 200, { ok: true }, { 'set-cookie': clearedCookie('student') }),
+
+  'GET /api/me': async (request, env) => {
+    const session = await requireSession(request, env, 'student');
+    await callGateway(env, '/v1/student/check', { studentId: session.studentId, ip: clientIp(request) });
+    return json(env, 200, { roll: session.roll, name: session.name, database: session.database });
+  },
+
+  'POST /api/query': async (request, env) => {
+    const session = await requireSession(request, env, 'student');
+    const body = await readJson(request);
+    if (typeof body.sql !== 'string') throw new HttpError(400, 'sql is required');
+    const result = await callGateway(env, '/v1/student/query', {
+      studentId: session.studentId,
+      sql: body.sql,
+      ip: clientIp(request),
+    });
+    return json(env, 200, result);
+  },
+
+  'POST /api/teacher/login': async (request, env) => {
+    const body = await readJson(request);
+    await callGateway(env, '/v1/teacher/login', { password: body.password, ip: clientIp(request) });
+    const token = await createSessionToken(env.SESSION_SECRET, { role: 'teacher', exp: expiry('teacher') });
+    return json(env, 200, { ok: true }, { 'set-cookie': sessionCookie('teacher', token) });
+  },
+
+  'POST /api/teacher/logout': async (_request, env) =>
+    json(env, 200, { ok: true }, { 'set-cookie': clearedCookie('teacher') }),
+
+  'GET /api/teacher/me': async (request, env) => {
+    await requireSession(request, env, 'teacher');
+    return json(env, 200, { ok: true, ip: clientIp(request) });
+  },
+
+  'GET /api/teacher/students': async (request, env) => {
+    await requireSession(request, env, 'teacher');
+    return json(env, 200, await callGateway(env, '/v1/teacher/students', {}));
+  },
+
+  'POST /api/teacher/import': async (request, env) => {
+    await requireSession(request, env, 'teacher');
+    const body = await readJson(request);
+    return json(env, 200, await callGateway(env, '/v1/teacher/import', { csv: body.csv }));
+  },
+
+  'POST /api/teacher/reset': async (request, env) => {
+    await requireSession(request, env, 'teacher');
+    const body = await readJson(request);
+    const payload = body.all === true ? { all: true } : { roll: body.roll };
+    return json(env, 200, await callGateway(env, '/v1/teacher/reset', payload));
+  },
+
+  'POST /api/teacher/delete': async (request, env) => {
+    await requireSession(request, env, 'teacher');
+    const body = await readJson(request);
+    return json(env, 200, await callGateway(env, '/v1/teacher/delete', { roll: body.roll }));
+  },
+
+  'GET /api/teacher/settings': async (request, env) => {
+    await requireSession(request, env, 'teacher');
+    return json(env, 200, await callGateway(env, '/v1/teacher/settings/get', {}));
+  },
+
+  'POST /api/teacher/settings': async (request, env) => {
+    await requireSession(request, env, 'teacher');
+    const body = await readJson(request);
+    return json(env, 200, await callGateway(env, '/v1/teacher/settings/set', { policy: body.policy }));
+  },
+};
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    try {
+      checkConfig(env);
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204, headers: corsHeaders(env) });
+      }
+      // Browsers always send Origin on cross-origin requests. Refusing any
+      // other origin stops other sites from using a student's cookie (CSRF).
+      const origin = request.headers.get('origin');
+      if (request.method === 'POST' && origin !== env.ALLOWED_ORIGIN) {
+        throw new HttpError(403, 'Requests must come from the console page');
+      }
+      if (origin !== null && origin !== env.ALLOWED_ORIGIN) {
+        throw new HttpError(403, 'Requests must come from the console page');
+      }
+      const handler = routes[`${request.method} ${url.pathname}`];
+      if (!handler) throw new HttpError(404, 'Not found');
+      return await handler(request, env);
+    } catch (error) {
+      if (error instanceof GatewayError) {
+        const payload: Record<string, unknown> = { error: error.message };
+        if (error.details) payload.details = error.details;
+        const headers: Record<string, string> = error.retryAfter ? { 'retry-after': error.retryAfter } : {};
+        // A gateway 401 for a logged-in student means their account was removed.
+        if (error.status === 401 && url.pathname === '/api/me') headers['set-cookie'] = clearedCookie('student');
+        return json(env, error.status, payload, headers);
+      }
+      if (error instanceof HttpError) {
+        const headers: Record<string, string> = {};
+        if (error.status === 401) {
+          headers['set-cookie'] = clearedCookie(url.pathname.startsWith('/api/teacher/') ? 'teacher' : 'student');
+        }
+        return json(env, error.status, { error: error.message }, headers);
+      }
+      console.error(`Unhandled error for ${request.method} ${url.pathname}`, error);
+      return json(env, 500, { error: 'Something went wrong in the console server.' });
+    }
+  },
+} satisfies ExportedHandler<Env>;
