@@ -53,10 +53,20 @@ export function createWorksheet({ panel, output, getSql, onSessionEnded, focusEd
     head.append(el('span', 'muted small', `${right} of ${data.questions.length} correct · ${done} answered`));
     panel.append(head);
     panel.append(
-      el('p', 'muted small', 'Write your query in the box below, then press Submit next to the question. You can submit again as often as you like.'),
+      el('p', 'muted small', 'Do the questions in order: each one opens when the one before it is correct. Write your query in the box below, then press Submit next to the question.'),
     );
     const list = el('ul', 'questions');
     for (const question of data.questions) {
+      if (question.locked) {
+        const item = el('li', 'question locked');
+        const body = el('div', 'question-text');
+        const prompt = el('span');
+        prompt.append(el('strong', '', `Q${question.number}. `), document.createTextNode('🔒 Locked'));
+        body.append(prompt);
+        item.append(body, el('span', 'question-state', `Opens when question ${question.number - 1} is correct`));
+        list.append(item);
+        continue;
+      }
       const item = el('li', question.submittedAt ? 'question answered' : 'question');
       const body = el('div', 'question-text');
       const prompt = el('span');

@@ -183,7 +183,9 @@ only allows the page to talk to `VITE_API_BASE`.
    result with **✓ Correct** or **✗ Not right yet** and the reason (for example
    "2 column(s) instead of 1" or "Right rows in the wrong order"). They never
    see your answer query. They can submit again; the latest answer counts and
-   attempts are counted.
+   attempts are counted. Questions open **in order**: question 2 stays locked
+   (its text hidden) until question 1 is correct, and so on. The gateway
+   enforces this, not just the page.
 3. **During class.** The table under the session refreshes every 15 seconds:
    queries run, errors, the last query, and a status (*Not started*,
    *Working*, *Idle n min* after 10 quiet minutes, *Stuck* after 3 errors in a

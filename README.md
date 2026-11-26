@@ -50,7 +50,8 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   query as each answer. An answer counts as correct when it returns the same
   rows as the teacher's answer query, so any correct SQL scores. Students see
   ✓ or ✗ (with the reason, e.g. "2 column(s) instead of 1") straight away and
-  can try again; they never see the teacher's query. The teacher gets a live
+  can try again; they never see the teacher's query. Questions open one at a
+  time: the next unlocks only when the previous answer is correct. The teacher gets a live
   class view (who is working, stuck or idle, plus a students × questions
   grid), each student's answers and full
   query history, and a CSV download at the end of class. History is kept in a

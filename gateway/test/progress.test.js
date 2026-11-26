@@ -193,7 +193,7 @@ describe('progress tracking', () => {
     assert.equal(view.practical.title, 'XII-A Practical 3');
     assert.deepEqual(
       view.questions.map((x) => Object.keys(x).sort()),
-      Array(3).fill(['database', 'id', 'number', 'prompt', 'status', 'submittedAt']),
+      Array(3).fill(['database', 'id', 'locked', 'number', 'prompt', 'status', 'submittedAt']),
     );
     assert.ok(!JSON.stringify(view).includes('SAL > 50000'));
   });
@@ -212,11 +212,29 @@ describe('progress tracking', () => {
     assert.deepEqual([again.questions[1].submittedAt, again.questions[1].status], [null, null]);
   });
 
-  it('marks wrong results, wrong order, errors and non-SELECT answers', async () => {
+  it('opens questions one at a time, each after the previous one is correct', async () => {
+    const view = await ok('/v1/student/worksheet', { studentId: ROLL_B, ip: IP });
+    assert.deepEqual(view.questions.map((x) => x.locked), [false, true, true]);
+    assert.deepEqual([view.questions[1].prompt, view.questions[1].database], [null, null]);
     const wrong = await submit(ROLL_B, q.over, 'SELECT ENAME, SAL FROM EMP WHERE SAL > 50000');
     assert.equal(wrong.status, 200);
     assert.deepEqual(wrong.body.verdict, { status: 'wrong', reason: '2 column(s) instead of 1' });
-    assert.equal((await submit(ROLL_B, q.ordered, 'SELECT ENAME, SAL FROM EMP WHERE SAL IS NOT NULL ORDER BY SAL')).status, 200);
+    const ahead = await submit(ROLL_B, q.ordered, 'SELECT ENAME, SAL FROM EMP WHERE SAL IS NOT NULL ORDER BY SAL DESC');
+    assert.equal(ahead.status, 409);
+    assert.match(ahead.body.error, /Answer question 1 correctly first/);
+    const skip = await submit(ROLL_B, q.grouped, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP BY DEPTNO');
+    assert.equal(skip.status, 409);
+    const right = await submit(ROLL_B, q.over, 'SELECT ENAME FROM EMP WHERE SAL > 50000');
+    assert.equal(right.body.verdict.status, 'correct');
+    const opened = await ok('/v1/student/worksheet', { studentId: ROLL_B, ip: IP });
+    assert.deepEqual(opened.questions.map((x) => x.locked), [false, false, true]);
+    assert.ok(opened.questions[1].prompt);
+  });
+
+  it('marks wrong order, errors and non-SELECT answers', async () => {
+    const order = await submit(ROLL_B, q.ordered, 'SELECT ENAME, SAL FROM EMP WHERE SAL IS NOT NULL ORDER BY SAL');
+    assert.deepEqual(order.body.verdict, { status: 'wrong', reason: 'Right rows in the wrong order' });
+    assert.equal((await submit(ROLL_B, q.ordered, 'SELECT ENAME, SAL FROM EMP WHERE SAL > 0 ORDER BY 2 DESC')).body.verdict.status, 'correct');
     assert.equal((await submit(ROLL_A, q.ordered, 'SELECT ENAME, SAL FROM EMP WHERE SAL > 0 ORDER BY 2 DESC')).status, 200);
     const broken = await submit(ROLL_B, q.grouped, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP DEPTNO');
     assert.equal(broken.status, 200);
@@ -224,7 +242,7 @@ describe('progress tracking', () => {
     assert.equal(broken.body.results[0].code, 1064);
     assert.equal(broken.body.verdict.status, 'error');
     const viewB = await ok('/v1/student/worksheet', { studentId: ROLL_B, ip: IP });
-    assert.deepEqual(viewB.questions.map((x) => x.status), ['wrong', 'wrong', 'error']);
+    assert.deepEqual(viewB.questions.map((x) => x.status), ['correct', 'correct', 'error']);
     const write = await submit(ROLL_A, q.grouped, 'DELETE FROM EMP');
     assert.equal(write.body.results[0].kind, 'error');
     assert.match(write.body.results[0].message, /must be a SELECT/);
@@ -235,21 +253,16 @@ describe('progress tracking', () => {
 
     const detailB = await ok('/v1/teacher/student-activity', { sessionId: session.id, roll: ROLL_B });
     assert.deepEqual(
-      detailB.answers.map((a) => [a.number, a.status, a.reason]),
+      detailB.answers.map((a) => [a.number, a.status, a.attempts]),
       [
-        [1, 'wrong', '2 column(s) instead of 1'],
-        [2, 'wrong', 'Right rows in the wrong order'],
-        [3, 'error', detailB.answers[2].reason],
+        [1, 'correct', 2],
+        [2, 'correct', 2],
+        [3, 'error', 1],
       ],
     );
+    assert.equal(detailB.answers[0].sql, 'SELECT ENAME FROM EMP WHERE SAL > 50000');
     assert.match(detailB.answers[2].reason, /SQL syntax/);
     assert.ok(detailB.history.every((h) => h.questionId !== null));
-  });
-
-  it('keeps the latest answer and counts attempts', async () => {
-    await submit(ROLL_B, q.over, 'SELECT ENAME FROM EMP WHERE SAL > 50000');
-    const { answers } = await ok('/v1/teacher/student-activity', { sessionId: session.id, roll: ROLL_B });
-    assert.deepEqual([answers[0].status, answers[0].attempts, answers[0].sql], ['correct', 2, 'SELECT ENAME FROM EMP WHERE SAL > 50000']);
   });
 
   it('gives the teacher a live overview of the class', async () => {
@@ -267,11 +280,11 @@ describe('progress tracking', () => {
     assert.equal(a.answers[q.ordered].status, 'correct');
     assert.equal(a.answers[q.grouped].status, 'error');
     assert.equal(a.answers[q.grouped].attempts, 2);
-    assert.equal(b.correct, 1);
-    assert.equal(b.errorStreak, 3);
+    assert.equal(b.correct, 2);
+    assert.equal(b.errorStreak, 4);
     assert.equal(b.lastOutcome, 'error');
     assert.equal(b.lastSql, 'SELECT * FROM X3');
-    assert.equal(b.queries, 7);
+    assert.equal(b.queries, 8);
     assert.equal(b.errors, 4);
     assert.ok(!JSON.stringify(overview).includes('SAL > 50000'));
   });
@@ -330,7 +343,7 @@ describe('progress tracking', () => {
     const a = lines.find((l) => l[0] === ROLL_A);
     const b = lines.find((l) => l[0] === ROLL_B);
     assert.deepEqual([a[1], ...a.slice(6)], ['Asha', '1', '1', '0', '2', '3']);
-    assert.deepEqual([b[1], ...b.slice(6)], ['Bhavin', '1', '0', '0', '1', '3']);
+    assert.deepEqual([b[1], ...b.slice(6)], ['Bhavin', '1', '1', '0', '2', '3']);
   });
 
   it('ends the practical and stops accepting answers', async () => {
@@ -351,7 +364,7 @@ describe('progress tracking', () => {
     assert.equal(bad.status, 400);
     const saved = await ok('/v1/teacher/history/retention', { days: 30 });
     assert.equal(saved.days, 30);
-    assert.equal(saved.purged, 8);
+    assert.equal(saved.purged, 9);
     const stats = await ok('/v1/teacher/history/stats', {});
     assert.equal(stats.retentionDays, 30);
     assert.ok(stats.rows > 0);

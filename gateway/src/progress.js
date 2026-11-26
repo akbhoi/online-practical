@@ -597,9 +597,23 @@ export class ProgressStore {
     return { session, questions: await this.questions(session.worksheetId) };
   }
 
+  // Questions are done in order: a question opens only once every earlier
+  // one has a correct answer. Returns the number of the first question that
+  // is not yet correct (everything after it is locked), or Infinity.
+  async firstOpenQuestion(sessionId, studentId, questions) {
+    const [rows] = await this.pool.query(
+      `SELECT question_id FROM ${this.t.answers} WHERE session_id = ? AND student_id = ? AND status = 'correct'`,
+      [sessionId, studentId],
+    );
+    const correct = new Set(rows.map((r) => r.question_id));
+    const open = questions.find((q) => !correct.has(q.id));
+    return open ? open.position : Infinity;
+  }
+
   // What a student sees: the questions, and for each one they submitted
   // whether their latest answer is right (students learn from the feedback
-  // straight away). Never the teacher's answer query.
+  // straight away). Questions after the first one that is not yet correct
+  // are locked and their text is not sent. Never the teacher's answer query.
   async studentWorksheet(studentId) {
     const { session, questions } = await this.runningWorksheet();
     if (!session) return { practical: null, questions: [] };
@@ -608,16 +622,21 @@ export class ProgressStore {
       [session.id, studentId],
     );
     const submitted = new Map(rows.map((r) => [r.question_id, r]));
+    const firstOpen = questions.find((q) => submitted.get(q.id)?.status !== 'correct')?.position ?? Infinity;
     return {
       practical: { title: session.title },
-      questions: questions.map((q) => ({
-        id: q.id,
-        number: q.position,
-        prompt: q.prompt,
-        database: q.database,
-        submittedAt: submitted.get(q.id)?.submitted_at ?? null,
-        status: submitted.get(q.id)?.status ?? null,
-      })),
+      questions: questions.map((q) => {
+        const locked = q.position > firstOpen;
+        return {
+          id: q.id,
+          number: q.position,
+          prompt: locked ? null : q.prompt,
+          database: locked ? null : q.database,
+          locked,
+          submittedAt: submitted.get(q.id)?.submitted_at ?? null,
+          status: submitted.get(q.id)?.status ?? null,
+        };
+      }),
     };
   }
 
@@ -628,6 +647,12 @@ export class ProgressStore {
     if (!session) throw new ConflictError('No practical is running right now, so answers cannot be submitted.');
     const question = questions.find((q) => q.id === questionId);
     if (!question) throw new NotFoundError('That question is not on the current worksheet. Reload the page.');
+    const firstOpen = await this.firstOpenQuestion(session.id, studentId, questions);
+    if (question.position > firstOpen) {
+      throw new ConflictError(
+        `Answer question ${firstOpen} correctly first. Questions open one at a time, in order.`,
+      );
+    }
     if (typeof sql !== 'string') throw new ValidationError('sql is required');
     if (sql.length > ANSWER_SQL_LENGTH) {
       throw new ValidationError(`An answer can be at most ${ANSWER_SQL_LENGTH} characters long`);
