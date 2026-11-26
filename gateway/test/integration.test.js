@@ -6,6 +6,7 @@
 //   TEST_MYSQL_ADMIN_USER (default console_gateway)
 //   TEST_MYSQL_ADMIN_PASSWORD (required)
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { after, before, describe, it } from 'node:test';
 import mysql from 'mysql2/promise';
 import { createGateway } from '../src/app.js';
@@ -16,6 +17,10 @@ import { sign } from '../src/signing.js';
 const SECRET = 'test-shared-secret-0123456789abcdef';
 const ROLL_A = '9901';
 const ROLL_B = '9902';
+const ROLL_C = '9903';
+const ROLLS = [ROLL_A, ROLL_B, ROLL_C];
+const PRACTICAL = 'prac_school';
+const PRACTICAL_SQL = new URL('../../docs/examples/prac_school.sql', import.meta.url);
 
 if (!process.env.TEST_MYSQL_ADMIN_PASSWORD) {
   throw new Error('Set TEST_MYSQL_ADMIN_PASSWORD to the console_gateway MySQL password to run integration tests');
@@ -39,10 +44,23 @@ async function call(path, body, { secret = SECRET, timestamp = String(Date.now()
   return { status: response.status, body: await response.json() };
 }
 
-async function query(roll, sql, ip = '198.51.100.10') {
-  const { status, body } = await call('/v1/student/query', { studentId: roll, sql, ip });
+async function query(roll, sql, { ip = '198.51.100.10', database } = {}) {
+  const { status, body } = await call('/v1/student/query', { studentId: roll, sql, ip, database });
   assert.equal(status, 200, JSON.stringify(body));
   return body;
+}
+
+async function teacherQuery(sql, database) {
+  const { status, body } = await call('/v1/teacher/query', { sql, database });
+  assert.equal(status, 200, JSON.stringify(body));
+  return body;
+}
+
+async function dropPracticalDatabases() {
+  const [rows] = await gateway.store.pool.query(
+    "SELECT SCHEMA_NAME AS db FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'prac\\_%'",
+  );
+  for (const { db } of rows) await gateway.store.pool.query(`DROP DATABASE ${mysql.escapeId(db)}`);
 }
 
 before(async () => {
@@ -65,16 +83,18 @@ before(async () => {
   await new Promise((resolve) => gateway.server.listen(0, '127.0.0.1', resolve));
   baseUrl = `http://127.0.0.1:${gateway.server.address().port}`;
   // Start from a clean slate if an earlier run was interrupted.
-  for (const roll of [ROLL_A, ROLL_B]) {
+  for (const roll of ROLLS) {
     if (await gateway.store.exists(roll)) await gateway.store.remove(roll);
   }
+  await dropPracticalDatabases();
   await gateway.policy.set({ restrictToAllowedNetworks: false, allowedRanges: [] });
 });
 
 after(async () => {
-  for (const roll of [ROLL_A, ROLL_B]) {
+  for (const roll of ROLLS) {
     if (await gateway.store.exists(roll)) await gateway.store.remove(roll);
   }
+  await dropPracticalDatabases();
   await gateway.close();
 });
 
@@ -98,7 +118,7 @@ describe('gateway', () => {
     assert.equal(await gateway.store.exists(ROLL_A), false);
   });
 
-  it('imports students and creates seeded databases', async () => {
+  it('imports students and creates empty databases', async () => {
     const { status, body } = await call('/v1/teacher/import', {
       csv: `Roll No,Password,Name\n${ROLL_A},alpha-pass,Asha Rao\n${ROLL_B},bravo-pass,"Bala, K"\n`,
     });
@@ -108,7 +128,121 @@ describe('gateway', () => {
     const a = list.body.students.find((s) => s.roll === ROLL_A);
     assert.equal(a.name, 'Asha Rao');
     assert.equal(a.database, `s_${ROLL_A}`);
-    assert.ok(a.storageBytes > 0);
+    assert.equal(a.storageBytes, 0);
+    const tables = await query(ROLL_A, 'SHOW TABLES');
+    assert.equal(tables.results[0].rowCount, 0);
+  });
+
+  it('lets the teacher create a practical database with data', async () => {
+    const { results, database } = await teacherQuery(await readFile(PRACTICAL_SQL, 'utf8'));
+    assert.ok(results.every((r) => r.kind === 'ok'), JSON.stringify(results.filter((r) => r.kind !== 'ok')));
+    assert.equal(database, PRACTICAL);
+    const list = await call('/v1/teacher/practicals', {});
+    assert.equal(list.status, 200);
+    assert.deepEqual(list.body.databases, [
+      {
+        name: PRACTICAL,
+        tables: [
+          { name: 'dept', view: false, rows: 4 },
+          { name: 'emp', view: false, rows: 14 },
+          { name: 'student', view: false, rows: 12 },
+        ],
+      },
+    ]);
+    // The teacher's connection keeps its database between runs.
+    const again = await teacherQuery('SELECT COUNT(*) FROM EMP');
+    assert.deepEqual(again.results[0].rows, [['14']]);
+  });
+
+  it('keeps the teacher out of student and admin databases', async () => {
+    const named = await teacherQuery('CREATE DATABASE school');
+    assert.equal(named.results[0].code, 1044);
+    assert.match(named.results[0].hint, /start with prac_/);
+    for (const sql of [`CREATE TABLE s_${ROLL_A}.x (a INT)`, 'SELECT * FROM console_admin_test.students', 'SELECT * FROM mysql.user']) {
+      const { results } = await teacherQuery(sql);
+      assert.equal(results[0].kind, 'error', sql);
+    }
+    const use = await teacherQuery('SELECT 1', `s_${ROLL_A}`);
+    assert.equal(use.results[0].code, 1044);
+    assert.equal(use.results[1].kind, 'note');
+    assert.equal(use.database, PRACTICAL);
+    const bad = await call('/v1/teacher/query', { sql: 'SELECT 1', database: 'x; DROP' });
+    assert.equal(bad.status, 400);
+  });
+
+  it('lists the student\'s own and practical databases', async () => {
+    await teacherQuery('CREATE DATABASE prac_library');
+    const { status, body } = await call('/v1/student/databases', { studentId: ROLL_A, ip: '198.51.100.10' });
+    assert.equal(status, 200);
+    assert.deepEqual(body, { own: [`s_${ROLL_A}`], practical: ['prac_library', PRACTICAL] });
+    await teacherQuery('DROP DATABASE prac_library');
+  });
+
+  it('runs queries in the database picked in the console', async () => {
+    const picked = await query(ROLL_A, 'SELECT DATABASE(); SELECT COUNT(*) FROM EMP', { database: PRACTICAL });
+    assert.deepEqual(picked.results[0].rows, [[PRACTICAL]]);
+    assert.deepEqual(picked.results[1].rows, [['14']]);
+    assert.equal(picked.database, PRACTICAL);
+    const back = await query(ROLL_A, 'SELECT DATABASE()', { database: `s_${ROLL_A}` });
+    assert.deepEqual(back.results[0].rows, [[`s_${ROLL_A}`]]);
+    const other = await query(ROLL_A, 'SELECT 1', { database: `s_${ROLL_B}` });
+    assert.equal(other.results[0].code, 1044);
+    assert.match(other.results[1].message, /Nothing was run/);
+    assert.equal(other.database, `s_${ROLL_A}`);
+    const bad = await call('/v1/student/query', { studentId: ROLL_A, sql: 'SELECT 1', ip: '1.1.1.1', database: 'a`b' });
+    assert.equal(bad.status, 400);
+  });
+
+  it('makes practical databases read-only for students', async () => {
+    for (const sql of [
+      `INSERT INTO ${PRACTICAL}.dept VALUES (50, 'X', 'Y')`,
+      `UPDATE ${PRACTICAL}.emp SET SAL = 0`,
+      `DELETE FROM ${PRACTICAL}.emp`,
+      `DROP TABLE ${PRACTICAL}.emp`,
+      `CREATE TABLE ${PRACTICAL}.mine (a INT)`,
+      `CREATE VIEW ${PRACTICAL}.v AS SELECT 1`,
+    ]) {
+      const { results } = await query(ROLL_A, sql);
+      assert.equal(results[0].code, 1142, `${sql}: ${JSON.stringify(results[0])}`);
+      assert.match(results[0].hint, /read-only/, sql);
+    }
+    // Typing USE first, then an unqualified write, gets the same hint.
+    const used = await query(ROLL_A, `USE ${PRACTICAL}; CREATE TABLE mine (a INT)`);
+    assert.equal(used.results[1].code, 1142);
+    assert.match(used.results[1].hint, /read-only/);
+    for (const sql of [`DROP DATABASE ${PRACTICAL}`, 'CREATE DATABASE prac_mine']) {
+      const { results } = await query(ROLL_A, sql);
+      assert.equal(results[0].code, 1044, sql);
+      assert.match(results[0].hint, /read-only/, sql);
+    }
+    const count = await teacherQuery('SELECT COUNT(*) FROM EMP');
+    assert.deepEqual(count.results[0].rows, [['14']]);
+    // Students can copy a practical table into their own database to change it.
+    const copy = await query(
+      ROLL_A,
+      `CREATE TABLE emp AS SELECT * FROM ${PRACTICAL}.emp; UPDATE emp SET SAL = SAL + 1 WHERE DEPTNO = 10`,
+      { database: `s_${ROLL_A}` },
+    );
+    assert.ok(copy.results.every((r) => r.kind === 'ok'), JSON.stringify(copy.results));
+    assert.equal(copy.results[1].affectedRows, 3);
+  });
+
+  it('gives students imported later the same read access', async () => {
+    const { body } = await call('/v1/teacher/import', { csv: `${ROLL_C},charlie-pass` });
+    assert.deepEqual(body, { created: 1, updated: 0 });
+    const { results } = await query(ROLL_C, `SELECT COUNT(*) FROM ${PRACTICAL}.student`);
+    assert.deepEqual(results[0].rows, [['12']]);
+  });
+
+  it('restores read access for existing students at startup', async () => {
+    await gateway.store.pool.query("REVOKE SELECT, SHOW VIEW ON `prac\\_%`.* FROM ?@'localhost'", [`stu_${ROLL_C}`]);
+    await gateway.runner.closeSession(ROLL_C);
+    const denied = await query(ROLL_C, `SELECT COUNT(*) FROM ${PRACTICAL}.student`);
+    assert.equal(denied.results[0].code, 1142);
+    await gateway.store.ensurePracticalAccess();
+    await gateway.runner.closeSession(ROLL_C);
+    const allowed = await query(ROLL_C, `SELECT COUNT(*) FROM ${PRACTICAL}.student`);
+    assert.deepEqual(allowed.results[0].rows, [['12']]);
   });
 
   it('logs students in with the right password only', async () => {
@@ -123,8 +257,12 @@ describe('gateway', () => {
     assert.equal(unknown.body.error, bad.body.error);
   });
 
-  it('runs SELECT on the seed data, case-insensitively', async () => {
-    const { results, database } = await query(ROLL_A, 'select ename, sal from emp where deptno = 10 order by sal desc;');
+  it('runs SELECT on practical data, case-insensitively', async () => {
+    const { results, database } = await query(
+      ROLL_A,
+      `select ename, sal from ${PRACTICAL}.emp where deptno = 10 order by sal desc;`,
+      { database: `s_${ROLL_A}` },
+    );
     assert.equal(database, `s_${ROLL_A}`);
     assert.equal(results.length, 1);
     const [result] = results;
@@ -138,6 +276,7 @@ describe('gateway', () => {
     const { results } = await query(
       ROLL_A,
       "SELECT NAME, MARKS, DOB FROM STUDENT WHERE ROLLNO = 9; SELECT COUNT(*), AVG(MARKS) FROM STUDENT; SELECT X'4142' AS b",
+      { database: PRACTICAL },
     );
     assert.deepEqual(results[0].rows, [['Reyansh Nair', null, '2009-08-01']]);
     assert.deepEqual(results[1].rows, [['12', '81.409091']]);
@@ -147,11 +286,12 @@ describe('gateway', () => {
   it('runs DML and DDL and reports affected rows and info', async () => {
     const { results } = await query(
       ROLL_A,
-      `CREATE TABLE marks (id INT PRIMARY KEY, score INT);
+      `USE s_${ROLL_A}; CREATE TABLE marks (id INT PRIMARY KEY, score INT);
        INSERT INTO marks VALUES (1, 50), (2, 60), (3, 70);
        UPDATE marks SET score = score + 5 WHERE id > 1;
        DELETE FROM marks WHERE id = 1;`,
     );
+    results.shift();
     assert.deepEqual(
       results.map((r) => [r.kind, r.affectedRows]),
       [['ok', 0], ['ok', 3], ['ok', 2], ['ok', 1]],
@@ -221,7 +361,7 @@ describe('gateway', () => {
   });
 
   it('truncates large results to MAX_ROWS but reports the real count', async () => {
-    const { results } = await query(ROLL_A, 'SELECT a.EMPNO FROM EMP a, EMP b');
+    const { results } = await query(ROLL_A, `SELECT a.EMPNO FROM ${PRACTICAL}.EMP a, ${PRACTICAL}.EMP b`);
     assert.equal(results[0].rowCount, 196);
     assert.equal(results[0].rows.length, 20);
     assert.equal(results[0].truncated, true);
@@ -229,7 +369,7 @@ describe('gateway', () => {
 
   it('stops long SELECTs with max_execution_time', async () => {
     const started = Date.now();
-    const { results } = await query(ROLL_A, 'SELECT SLEEP(5) FROM EMP');
+    const { results } = await query(ROLL_A, `SELECT SLEEP(5) FROM ${PRACTICAL}.EMP`);
     assert.ok(Date.now() - started < 4000);
     const first = results[0];
     // MySQL either errors (3024) or returns SLEEP()=1 for the interrupted call.
@@ -241,6 +381,7 @@ describe('gateway', () => {
     const { results } = await query(
       ROLL_A,
       'SET SESSION max_execution_time = 600000; CREATE TABLE slow AS SELECT SUM(a.SAL + b.SAL + c.SAL + d.SAL + e.SAL + f.SAL + g.SAL) AS n FROM EMP a, EMP b, EMP c, EMP d, EMP e, EMP f, EMP g;',
+      { database: `s_${ROLL_A}` },
     );
     assert.ok(Date.now() - started < 6000, `took ${Date.now() - started} ms`);
     const last = results[results.length - 1];
@@ -255,7 +396,7 @@ describe('gateway', () => {
     await query(ROLL_B, "CREATE TABLE big (id INT AUTO_INCREMENT PRIMARY KEY, pad CHAR(255) DEFAULT 'x')");
     const fill = await query(
       ROLL_B,
-      `INSERT INTO big (pad) SELECT 'x' FROM EMP a, EMP b, EMP c, STUDENT d;`,
+      `INSERT INTO big (pad) SELECT 'x' FROM ${PRACTICAL}.EMP a, ${PRACTICAL}.EMP b, ${PRACTICAL}.EMP c, ${PRACTICAL}.STUDENT d;`,
     );
     assert.equal(fill.results[0].kind, 'ok', JSON.stringify(fill.results[0]));
     await query(ROLL_B, 'ANALYZE TABLE big');
@@ -270,14 +411,16 @@ describe('gateway', () => {
     assert.equal(again.results[0].kind, 'ok');
   });
 
-  it('resets a student to the seed data, removing extra databases', async () => {
-    await query(ROLL_A, 'DELETE FROM EMP; DROP TABLE STUDENT');
+  it('resets a student to an empty database, removing extra databases', async () => {
+    const before = await query(ROLL_A, 'SHOW TABLES', { database: `s_${ROLL_A}` });
+    assert.ok(before.results[0].rowCount > 0);
     const { status } = await call('/v1/teacher/reset', { roll: ROLL_A });
     assert.equal(status, 200);
-    const { results } = await query(ROLL_A, 'SELECT COUNT(*) FROM EMP; SELECT COUNT(*) FROM STUDENT; SHOW TABLES');
-    assert.deepEqual(results[0].rows, [['14']]);
-    assert.deepEqual(results[1].rows, [['12']]);
-    assert.deepEqual(results[2].rows.map((r) => r[0]).sort(), ['dept', 'emp', 'student']);
+    const { results, database } = await query(ROLL_A, 'SHOW TABLES');
+    assert.equal(database, `s_${ROLL_A}`);
+    assert.equal(results[0].rowCount, 0);
+    const practical = await query(ROLL_A, `SELECT COUNT(*) FROM ${PRACTICAL}.emp`);
+    assert.deepEqual(practical.results[0].rows, [['14']]);
     const dbs = await query(ROLL_A, 'SHOW DATABASES');
     assert.ok(!dbs.results[0].rows.some((r) => r[0] === `s_${ROLL_A}_school`));
   });

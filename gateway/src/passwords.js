@@ -63,3 +63,9 @@ export function dummyHash() {
 export function studentMysqlPassword(key, studentId) {
   return createHmac('sha256', key).update(`mysql-user:${studentId}`).digest('base64url');
 }
+
+// Password of the MySQL account that runs the teacher's SQL, derived the same
+// way. The label cannot collide with a student's ("mysql-user:<roll>").
+export function teacherMysqlPassword(key) {
+  return createHmac('sha256', key).update('mysql-teacher').digest('base64url');
+}

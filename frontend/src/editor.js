@@ -28,13 +28,14 @@ const editorTheme = EditorView.theme({
   '.cm-matchingBracket': { backgroundColor: 'var(--bracket)', outline: 'none' },
 });
 
-function endsWithSemicolon(text) {
-  return /;\s*$/.test(text) && text.trim() !== ';';
-}
-
 // Creates the SQL input. onRun receives the full text; history is an object
 // with previous(current) / next(current) that returns text or null.
-export function createEditor(parent, { onRun, history }) {
+// Enter always starts a new (indented) line; Ctrl+Enter, or Cmd+Enter on a
+// Mac, runs everything in the box.
+export function createEditor(
+  parent,
+  { onRun, history, placeholderText = 'Type an SQL statement, e.g. SHOW TABLES;' },
+) {
   const setText = (view, text) => {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
   };
@@ -46,20 +47,7 @@ export function createEditor(parent, { onRun, history }) {
 
   const consoleKeys = keymap.of([
     { key: 'Mod-Enter', run },
-    { key: 'Shift-Enter', run: insertNewlineAndIndent },
-    {
-      // Like the mysql client: Enter runs once the statement ends with ";"
-      // and the cursor is at the end; otherwise it starts a new line.
-      key: 'Enter',
-      run: (view) => {
-        const { state } = view;
-        const text = state.doc.toString();
-        const cursor = state.selection.main;
-        const atEnd = cursor.empty && text.slice(cursor.head).trim() === '';
-        if (atEnd && endsWithSemicolon(text)) return run(view);
-        return insertNewlineAndIndent(view);
-      },
-    },
+    { key: 'Enter', run: insertNewlineAndIndent, shift: insertNewlineAndIndent },
     {
       key: 'ArrowUp',
       run: (view) => {
@@ -99,7 +87,7 @@ export function createEditor(parent, { onRun, history }) {
         sql({ dialect: MySQL }),
         syntaxHighlighting(sqlHighlight),
         editorTheme,
-        placeholder('Type an SQL statement, e.g. SELECT * FROM EMP;'),
+        placeholder(placeholderText),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ 'aria-label': 'SQL statement', spellcheck: 'false', autocapitalize: 'off' }),
         keymap.of([...defaultKeymap, ...historyKeymap]),
@@ -113,4 +101,11 @@ export function createEditor(parent, { onRun, history }) {
     setText: (text) => setText(view, text),
     focus: () => view.focus(),
   };
+}
+
+// Shortcut labels on the page say Ctrl; on a Mac the key is Cmd.
+export function showModifierKeys() {
+  const platform = navigator.userAgentData?.platform ?? navigator.platform ?? '';
+  if (!/mac|iphone|ipad/i.test(platform)) return;
+  for (const node of document.querySelectorAll('.mod-key')) node.textContent = '⌘';
 }

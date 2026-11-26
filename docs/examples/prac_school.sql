@@ -1,7 +1,11 @@
--- Practice dataset loaded into every student's database on creation and on
--- reset. It mirrors the STUDENT / EMP / DEPT tables used in CBSE Class XI and
--- XII Informatics Practices and Computer Science textbooks.
--- The gateway runs this file inside the student's own database.
+-- Sample practical database with the STUDENT / EMP / DEPT tables used in CBSE
+-- Class XI and XII Informatics Practices and Computer Science textbooks.
+-- Paste this into "Practical databases" on the teacher page and press Run.
+-- Every student can then query it (read-only), for example:
+--   SELECT ENAME, SAL FROM prac_school.EMP WHERE DEPTNO = 10;
+
+CREATE DATABASE prac_school;
+USE prac_school;
 
 CREATE TABLE DEPT (
   DEPTNO   INT PRIMARY KEY,

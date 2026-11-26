@@ -44,8 +44,8 @@
         <h2>Add or update students</h2>
         <p class="muted small">
           Upload a CSV with columns <code>roll,password,name</code> (name is optional; a header row is fine).
-          New students get their own database with the practice tables. Students already in the list keep their
-          data and get the new password.
+          New students get their own empty database. Students already in the list keep their data and get the new
+          password.
         </p>
         <div class="row">
           <input type="file" id="csv-file" accept=".csv,text/csv" />
@@ -74,6 +74,44 @@
             <tbody id="students"></tbody>
           </table>
         </div>
+      </section>
+
+      <section class="card">
+        <div class="row spread">
+          <h2>Practical databases <span class="count" id="practical-count"></span></h2>
+          <button type="button" id="refresh-practicals">Refresh</button>
+        </div>
+        <p class="muted small">
+          Create the databases students query in a practical, and fill them with data. Every student can read them
+          (read-only) and picks one from the Database list in their console. Names must start with
+          <code>prac_</code>, for example:
+          <code>CREATE DATABASE prac_school; USE prac_school; CREATE TABLE ...; INSERT INTO ...;</code>
+          Students make their own tables in their own database.
+        </p>
+        <span class="status" id="practicals-status" role="status"></span>
+        <div class="table-scroll">
+          <table class="grid practicals">
+            <thead><tr><th>Database</th><th>Tables (rows)</th></tr></thead>
+            <tbody id="practicals"></tbody>
+          </table>
+        </div>
+
+        <section class="editor-panel teacher-sql" aria-label="SQL for practical databases">
+          <div class="editor-head">
+            <span class="db-picker">
+              <span class="prompt" id="prompt">mysql&gt;</span>
+              <label for="database">Database</label>
+              <select id="database" title="Statements run in this database"></select>
+            </span>
+            <span class="keys"><kbd class="mod-key">Ctrl</kbd>+<kbd>Enter</kbd> runs everything in the box · <kbd>Enter</kbd> new line</span>
+          </div>
+          <div id="editor" class="editor"></div>
+          <div class="editor-actions">
+            <button type="button" class="primary" id="run">Run <span class="shortcut"><span class="mod-key">Ctrl</span>+Enter</span></button>
+            <button type="button" id="clear">Clear output</button>
+          </div>
+        </section>
+        <section class="output teacher-output" id="output" aria-label="Results" aria-live="polite"></section>
       </section>
     </main>
 

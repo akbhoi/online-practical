@@ -155,12 +155,19 @@ only allows the page to talk to `VITE_API_BASE`.
    ```
 
 3. **Add or update students → Import**. Each new student gets a MySQL user
-   `stu_<roll>` and a database `s_<roll>` loaded with the practice tables
-   `STUDENT`, `EMP` and `DEPT` ([`gateway/sql/seed.sql`](../gateway/sql/seed.sql)).
-   Importing again with the same roll numbers changes passwords and names
+   `stu_<roll>` and an empty database `s_<roll>`, where they create their own
+   tables. Importing again with the same roll numbers changes passwords and names
    only; it never touches student data.
-4. Students open `https://sql.example.com`, log in with roll number and
-   password, and type SQL.
+4. Create the practical databases for the class under **Practical databases**
+   on the teacher page: type or paste SQL and press **Run** (Ctrl+Enter).
+   Names must start with `prac_`. A ready-made one with the CBSE `STUDENT`,
+   `EMP` and `DEPT` tables is in
+   [`docs/examples/prac_school.sql`](examples/prac_school.sql).
+5. Students open `https://sql.example.com`, log in with roll number and
+   password, pick a database from the **Database** list (their own `s_<roll>`
+   or a practical one) and type SQL. Practical databases are read-only for
+   students; to change data they copy a table into their own database, for
+   example `CREATE TABLE emp AS SELECT * FROM prac_school.emp;`.
 
 ## Restricting the console to the school network
 
@@ -218,7 +225,10 @@ while it is stopped.
 
 **Updating the gateway.** Copy the new `gateway/` and `infra/` folders to the
 VM as in step 1 and run `provision.sh` again. It keeps secrets and student
-data and only replaces the code.
+data, updates the `console_gateway` MySQL privileges and replaces the code.
+Always use `provision.sh` rather than copying code by hand: the gateway refuses
+to start if its MySQL account lacks a privilege the new code needs, and says
+so in `journalctl -u mysql-console-gateway`.
 
 **Changing the teacher password.**
 
