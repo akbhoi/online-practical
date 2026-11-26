@@ -29,7 +29,8 @@ MYSQL_CNF_TARGET="/etc/mysql/mysql.conf.d/zz-mysql-console.cnf"
 
 log() { printf '\n==> %s\n' "$*"; }
 
-for required in "${REPO_DIR}/gateway/package.json" "${REPO_DIR}/infra/vm/mysql-console.cnf"; do
+for required in "${REPO_DIR}/gateway/package.json" "${REPO_DIR}/infra/vm/mysql-console.cnf" \
+  "${REPO_DIR}/infra/vm/idle-stop.sh"; do
   if [[ ! -f "${required}" ]]; then
     echo "Missing ${required}. Copy both gateway/ and infra/ to the VM first." >&2
     exit 1
@@ -184,6 +185,18 @@ for attempt in $(seq 1 20); do
 done
 echo "Gateway is healthy on 127.0.0.1:8080"
 rm -rf "${APP_DIR}/gateway.old"
+
+log "Installing the idle power-off timer"
+# tr strips Windows line endings in case the files were copied from a PC
+# without the repository's .gitattributes.
+install_lf() { tr -d '\r' < "$1" > "$2" && chmod "$3" "$2"; }
+install_lf "${REPO_DIR}/infra/vm/idle-stop.sh" /usr/local/sbin/mysql-console-idle-stop 0755
+install_lf "${REPO_DIR}/infra/vm/mysql-console-idle-stop.service" /etc/systemd/system/mysql-console-idle-stop.service 0644
+install_lf "${REPO_DIR}/infra/vm/mysql-console-idle-stop.timer" /etc/systemd/system/mysql-console-idle-stop.timer 0644
+systemctl daemon-reload
+systemctl enable --now mysql-console-idle-stop.timer
+echo "The VM powers itself off after 60 minutes without console activity."
+echo "Change that with IDLE_STOP_MINUTES in /etc/mysql-console/idle-stop.env (0 turns it off)."
 
 if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]]; then
   log "Installing the Cloudflare Tunnel service"

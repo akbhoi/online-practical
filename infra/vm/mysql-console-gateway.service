@@ -11,13 +11,18 @@ Group=mysqlconsole
 WorkingDirectory=/opt/mysql-console/gateway
 EnvironmentFile=/etc/mysql-console/gateway.env
 Environment=NODE_ENV=production
+# Touched on console activity; read by mysql-console-idle-stop.timer.
+Environment=ACTIVITY_FILE=/var/lib/mysql-console/gateway/last-activity
+StateDirectory=mysql-console/gateway
+StateDirectoryMode=0755
 ExecStart=/usr/bin/node src/server.js
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=20
 MemoryMax=400M
 
-# Hardening: the gateway only needs the MySQL socket and outbound nothing.
+# Hardening: the gateway only needs the MySQL socket and its state directory,
+# and makes no outbound connections.
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

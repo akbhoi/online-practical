@@ -1,8 +1,19 @@
-import { callGateway, GatewayError, type GatewayEnv } from './gateway';
+import { callGateway, GatewayError, gatewayHealthy, type GatewayEnv } from './gateway';
+import {
+  PowerError,
+  powerConfigured,
+  powerState,
+  startVm,
+  stopVm,
+  vmStatus,
+  type PowerEnv,
+  type PowerState,
+} from './power';
 import {
   clearedCookie,
   COOKIE_NAMES,
   createSessionToken,
+  hmacKey,
   readCookie,
   readSessionToken,
   SESSION_SECONDS,
@@ -11,20 +22,30 @@ import {
   type StudentSession,
 } from './session';
 
-export interface Env extends GatewayEnv {
+export interface Env extends GatewayEnv, PowerEnv {
   /** Exact origin of the console front end, e.g. https://sql.example.com */
   ALLOWED_ORIGIN: string;
   /** At least 32 random characters; signs session cookies. */
   SESSION_SECRET: string;
+  /**
+   * Optional. Lets the teacher power the VM on from the login page, where no
+   * teacher session exists yet because the password check runs on the VM.
+   */
+  POWER_PASSWORD?: string;
+  /** Optional rate limit binding for power-on password attempts. */
+  POWER_LIMITER?: RateLimit;
 }
 
 const MAX_BODY_BYTES = 512 * 1024;
 const MIN_SECRET_LENGTH = 32;
+const MIN_POWER_PASSWORD_LENGTH = 10;
+const encoder = new TextEncoder();
 
 class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -37,6 +58,9 @@ function checkConfig(env: Env): void {
   if (!env.SESSION_SECRET || env.SESSION_SECRET.length < MIN_SECRET_LENGTH) missing.push('SESSION_SECRET (32+ chars)');
   if (!env.GATEWAY_SHARED_SECRET || env.GATEWAY_SHARED_SECRET.length < MIN_SECRET_LENGTH) {
     missing.push('GATEWAY_SHARED_SECRET (32+ chars)');
+  }
+  if (env.POWER_PASSWORD !== undefined && env.POWER_PASSWORD.length < MIN_POWER_PASSWORD_LENGTH) {
+    missing.push(`POWER_PASSWORD (${MIN_POWER_PASSWORD_LENGTH}+ chars)`);
   }
   if (Boolean(env.CF_ACCESS_CLIENT_ID) !== Boolean(env.CF_ACCESS_CLIENT_SECRET)) {
     missing.push('both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET');
@@ -117,6 +141,77 @@ function expiry(role: Role): number {
 
 type Handler = (request: Request, env: Env) => Promise<Response>;
 
+interface PowerStatus {
+  configured: boolean;
+  state?: PowerState;
+  vm?: string;
+  passwordStart?: boolean;
+}
+
+async function powerStatus(env: Env, { fresh = false } = {}): Promise<PowerStatus> {
+  if (!powerConfigured(env)) return { configured: false };
+  const vm = await vmStatus(env, { fresh });
+  const healthy = vm === 'RUNNING' ? await gatewayHealthy(env) : false;
+  return { configured: true, state: powerState(vm, healthy), vm, passwordStart: Boolean(env.POWER_PASSWORD) };
+}
+
+// crypto.subtle.verify compares in constant time, so the password cannot be
+// guessed one character at a time from response times.
+async function samePassword(env: Env, given: string, expected: string): Promise<boolean> {
+  const key = await hmacKey(env.SESSION_SECRET);
+  const mac = await crypto.subtle.sign('HMAC', key, encoder.encode(expected));
+  return crypto.subtle.verify('HMAC', key, mac, encoder.encode(given));
+}
+
+// Power on needs a teacher session or POWER_PASSWORD. Wrong passwords answer
+// 403, not 401, so no session cookie is cleared.
+async function authorizePowerOn(request: Request, env: Env, body: Record<string, unknown>): Promise<void> {
+  const token = readCookie(request, COOKIE_NAMES.teacher);
+  if (token && (await readSessionToken(env.SESSION_SECRET, token, 'teacher'))) return;
+  if (!env.POWER_PASSWORD) {
+    throw new HttpError(403, 'Log in as the teacher to power on the lab server.');
+  }
+  if (typeof body.password !== 'string' || body.password === '') {
+    throw new HttpError(403, 'Enter the power-on password.');
+  }
+  if (env.POWER_LIMITER) {
+    const { success } = await env.POWER_LIMITER.limit({ key: `power-on:${clientIp(request)}` });
+    if (!success) throw new HttpError(429, 'Too many attempts. Wait a minute and try again.');
+  }
+  if (!(await samePassword(env, body.password, env.POWER_PASSWORD))) {
+    console.warn(`Wrong power-on password from ${clientIp(request) || 'unknown IP'}`);
+    throw new HttpError(403, 'Wrong power-on password.');
+  }
+}
+
+// When the gateway cannot be reached, says whether that is because the VM is
+// off or still starting, so students and the teacher see why. Returns null
+// when the VM is running (then the gateway's own error stands) or power
+// control is not set up.
+async function labDownReason(env: Env, teacher: boolean): Promise<{ code: string; message: string } | null> {
+  if (!powerConfigured(env)) return null;
+  let vm: string;
+  try {
+    vm = await vmStatus(env);
+  } catch (error) {
+    console.error('Could not read the VM status while the gateway was down', error);
+    return null;
+  }
+  const state = powerState(vm, false);
+  if (state === 'off' || state === 'stopping') {
+    return {
+      code: 'lab_off',
+      message: teacher
+        ? 'The lab server is switched off. Press Power on to start it.'
+        : 'The lab server is switched off. Ask your teacher to turn it on.',
+    };
+  }
+  if (state === 'starting') {
+    return { code: 'lab_starting', message: 'The lab server is starting. Try again in a minute.' };
+  }
+  return null;
+}
+
 // A teacher route that passes the named body fields to a gateway route.
 // Only listed fields are forwarded; the gateway validates their values.
 function teacherRoute(gatewayPath: string, fields: string[] = []): Handler {
@@ -130,6 +225,51 @@ function teacherRoute(gatewayPath: string, fields: string[] = []): Handler {
 }
 
 const routes: Record<string, Handler> = {
+  // Public: shows the VM's state on the login pages. Reveals nothing else.
+  'GET /api/power/status': async (_request, env) => json(env, 200, await powerStatus(env)),
+
+  'POST /api/power/start': async (request, env) => {
+    if (!powerConfigured(env)) throw new HttpError(501, 'Power control is not set up for this console.');
+    const body = await readJson(request);
+    await authorizePowerOn(request, env, body);
+    const vm = await vmStatus(env, { fresh: true });
+    if (vm === 'STOPPING' || vm === 'SUSPENDING') {
+      throw new HttpError(409, 'The lab server is still shutting down. Try again in a minute.');
+    }
+    if (vm === 'SUSPENDED') {
+      throw new HttpError(409, 'The lab server is suspended. Resume it in the Google Cloud console.');
+    }
+    if (vm === 'TERMINATED' || vm === 'STOPPED') {
+      console.log('Powering on the VM');
+      await startVm(env);
+    }
+    return json(env, 200, await powerStatus(env, { fresh: true }));
+  },
+
+  'POST /api/teacher/power/stop': async (request, env) => {
+    await requireSession(request, env, 'teacher');
+    if (!powerConfigured(env)) throw new HttpError(501, 'Power control is not set up for this console.');
+    const body = await readJson(request);
+    if (body.force !== true) {
+      let running: unknown = null;
+      try {
+        ({ running } = await callGateway<{ running: unknown }>(env, '/v1/teacher/session/list', {}));
+      } catch (error) {
+        // A gateway that does not answer cannot be running a practical.
+        if (!(error instanceof GatewayError)) throw error;
+      }
+      if (running) {
+        throw new HttpError(409, 'A practical is running. End it first, or confirm to power off anyway.', 'practical_running');
+      }
+    }
+    const vm = await vmStatus(env, { fresh: true });
+    if (vm === 'RUNNING' || vm === 'STAGING' || vm === 'PROVISIONING') {
+      console.log('Powering off the VM');
+      await stopVm(env);
+    }
+    return json(env, 200, await powerStatus(env, { fresh: true }));
+  },
+
   'POST /api/login': async (request, env) => {
     const body = await readJson(request);
     const result = await callGateway<{ studentId: string; roll: string; name: string | null; database: string }>(
@@ -149,7 +289,7 @@ const routes: Record<string, Handler> = {
 
   'GET /api/me': async (request, env) => {
     const session = await requireSession(request, env, 'student');
-    await callGateway(env, '/v1/student/check', { studentId: session.studentId, ip: clientIp(request) });
+    await callGateway(env, '/v1/student/session', { studentId: session.studentId, ip: clientIp(request) });
     return json(env, 200, { roll: session.roll, name: session.name, database: session.database });
   },
 
@@ -308,6 +448,13 @@ export default {
       if (error instanceof GatewayError) {
         const payload: Record<string, unknown> = { error: error.message };
         if (error.details) payload.details = error.details;
+        if (error.status === 502 || error.status === 503) {
+          const reason = await labDownReason(env, url.pathname.startsWith('/api/teacher/'));
+          if (reason) {
+            payload.error = reason.message;
+            payload.code = reason.code;
+          }
+        }
         const headers: Record<string, string> = error.retryAfter ? { 'retry-after': error.retryAfter } : {};
         // A gateway 401 for a logged-in student means their account was removed.
         if (error.status === 401 && url.pathname === '/api/me') headers['set-cookie'] = clearedCookie('student');
@@ -318,7 +465,12 @@ export default {
         if (error.status === 401) {
           headers['set-cookie'] = clearedCookie(url.pathname.startsWith('/api/teacher/') ? 'teacher' : 'student');
         }
-        return json(env, error.status, { error: error.message }, headers);
+        const payload: Record<string, unknown> = { error: error.message };
+        if (error.code) payload.code = error.code;
+        return json(env, error.status, payload, headers);
+      }
+      if (error instanceof PowerError) {
+        return json(env, error.status, { error: error.message });
       }
       console.error(`Unhandled error for ${request.method} ${url.pathname}`, error);
       return json(env, 500, { error: 'Something went wrong in the console server.' });

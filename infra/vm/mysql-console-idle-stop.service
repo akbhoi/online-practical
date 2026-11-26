@@ -1,0 +1,11 @@
+[Unit]
+Description=Power the MySQL console VM off when the console is idle
+
+[Service]
+Type=oneshot
+# Change the idle time here or in /etc/mysql-console/idle-stop.env
+# (IDLE_STOP_MINUTES=90); 0 turns idle power-off off.
+Environment=IDLE_STOP_MINUTES=60
+Environment=ACTIVITY_FILE=/var/lib/mysql-console/gateway/last-activity
+EnvironmentFile=-/etc/mysql-console/idle-stop.env
+ExecStart=/usr/local/sbin/mysql-console-idle-stop

@@ -482,3 +482,20 @@ input.days { width: 90px; }
   .card { padding: 18px 16px; }
   .question-card { padding: 16px; }
 }
+
+/* Lab server power (teacher top bar and login form) */
+.topbar-right { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.power { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
+.power-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.power[data-state='ready'] .power-dot { background: var(--success-strong); box-shadow: 0 0 0 3px rgb(22 163 74 / 0.2); }
+.power[data-state='starting'] .power-dot,
+.power[data-state='stopping'] .power-dot { background: var(--warn); animation: blink 1.2s ease-in-out infinite; }
+.power[data-state='off'] .power-dot { background: var(--error); }
+@keyframes blink { 50% { opacity: 0.3; } }
+button.small-button { padding: 4px 12px; font-size: 13px; }
+.power-notice { margin-top: 16px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--warn-soft); color: var(--text); font-size: 14px; }
+.power-notice p { margin: 0; }
+.power-notice .primary { margin-top: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .power-dot { animation: none !important; }
+}

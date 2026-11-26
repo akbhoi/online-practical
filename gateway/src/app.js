@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { AccessPolicy } from './access-policy.js';
+import { createActivityRecorder } from './activity.js';
 import { createAdminPool, ensureAdminSchema } from './admin-db.js';
 import { AnswerRunner } from './answer-runner.js';
 import { parseStudentCsv } from './csv.js';
@@ -85,6 +86,7 @@ export async function createGateway(config, { logger = console } = {}) {
   await progress.ensureSchema();
   progress.startPurgeSchedule();
   const verifier = new SignatureVerifier(config.sharedSecret);
+  const activity = createActivityRecorder({ file: config.activityFile, logger });
 
   const loginFailuresByStudent = new RateLimiter({ limit: 10, windowMs: TEN_MINUTES });
   // Every student in a lab shares the school's public IP, so the per-IP
@@ -160,7 +162,9 @@ export async function createGateway(config, { logger = console } = {}) {
       return store.databasesFor(studentId);
     },
 
-    async 'student/check'(body) {
+    // Checks a saved login is still valid (page reload). Not 'student/check',
+    // which is the answer check in progress-routes.js.
+    async 'student/session'(body) {
       await assertNetworkAllowed(typeof body.ip === 'string' ? body.ip : '');
       const studentId = normalizeRoll(body.studentId);
       if (!(await store.exists(studentId))) throw new HttpError(401, 'Your account no longer exists.');
@@ -254,6 +258,7 @@ export async function createGateway(config, { logger = console } = {}) {
     if (typeof body !== 'object' || body === null || Array.isArray(body)) {
       throw new HttpError(400, 'Body must be a JSON object');
     }
+    activity.record(url.pathname.slice(4));
     sendJson(res, 200, await route(body));
   }
 

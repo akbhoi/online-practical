@@ -93,3 +93,26 @@ export async function callGateway<T>(env: GatewayEnv, path: string, payload: unk
   }
   return data;
 }
+
+// True when the gateway's health route answers {"ok":true}. Used while the VM
+// boots: it is RUNNING in GCP a while before MySQL, the gateway and the
+// tunnel are up.
+export async function gatewayHealthy(env: GatewayEnv): Promise<boolean> {
+  const headers: Record<string, string> = {};
+  if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
+    headers['cf-access-client-id'] = env.CF_ACCESS_CLIENT_ID;
+    headers['cf-access-client-secret'] = env.CF_ACCESS_CLIENT_SECRET;
+  }
+  try {
+    const response = await fetch(`${env.GATEWAY_URL.replace(/\/+$/, '')}/v1/health`, {
+      headers,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok || !(response.headers.get('content-type') ?? '').includes('application/json')) return false;
+    const data = (await response.json()) as { ok?: unknown };
+    return data.ok === true;
+  } catch {
+    return false;
+  }
+}

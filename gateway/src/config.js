@@ -47,6 +47,8 @@ export function loadConfig(env = process.env) {
     sharedSecret: secret(env, 'GATEWAY_SHARED_SECRET'),
     studentDbPasswordKey: secret(env, 'STUDENT_DB_PASSWORD_KEY'),
     teacherPasswordHash,
+    // File touched on console activity, read by the VM's idle power-off.
+    activityFile: env.ACTIVITY_FILE?.trim() || null,
     mysql: Object.freeze({
       socketPath,
       adminUser: required(env, 'MYSQL_ADMIN_USER'),

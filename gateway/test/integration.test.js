@@ -257,6 +257,14 @@ describe('gateway', () => {
     assert.equal(unknown.body.error, bad.body.error);
   });
 
+  it('confirms a saved student login on page reload', async () => {
+    const ok = await call('/v1/student/session', { studentId: ROLL_A, ip: '198.51.100.10' });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.body, { ok: true });
+    const gone = await call('/v1/student/session', { studentId: '777', ip: '198.51.100.10' });
+    assert.equal(gone.status, 401);
+  });
+
   it('runs SELECT on practical data, case-insensitively', async () => {
     const { results, database } = await query(
       ROLL_A,

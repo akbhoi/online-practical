@@ -5,6 +5,7 @@ import { createEditor, showModifierKeys } from './editor.js';
 import { createHistory } from './history.js';
 import { setupTabs } from './teacher-tabs.js';
 import { renderFailure, renderRun } from './render.js';
+import { createPowerControl } from './teacher-power.js';
 import { createProgressPanel } from './teacher-progress.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,6 +18,9 @@ let running = false;
 // databases that exist.
 let currentDatabase = null;
 let practicalNames = [];
+// Password typed on the login form while the VM was powering on; the login
+// is sent once the lab server is ready.
+let pendingLogin = null;
 
 function show(name) {
   for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
@@ -31,6 +35,7 @@ function setStatus(id, message, kind = '') {
 
 function showLogin(message) {
   progress.stop();
+  power.setLoggedIn(false);
   editor = null;
   $('editor').replaceChildren();
   $('output').replaceChildren();
@@ -67,7 +72,31 @@ async function guarded(statusId, action, detailsId) {
   }
 }
 
-const progress = createProgressPanel({ guarded, setStatus, practicalNames: () => practicalNames });
+const progress = createProgressPanel({
+  guarded,
+  setStatus,
+  practicalNames: () => practicalNames,
+  powerWarning: () => power.notReadyMessage(),
+});
+
+const power = createPowerControl({
+  onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
+  // The VM finished starting: log in if that was waiting, or reload the
+  // panel, whose lists failed to load while the VM was off.
+  onReady: async () => {
+    if (pendingLogin !== null) {
+      const password = pendingLogin;
+      pendingLogin = null;
+      await logIn(password);
+      return;
+    }
+    if (!views.panel.hidden) {
+      setStatus('session-status', 'The lab server is on.', 'good');
+      await Promise.all([loadSettings(), loadStudents(), loadPracticals()]);
+      await progress.load();
+    }
+  },
+});
 
 function formatBytes(bytes) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -310,6 +339,7 @@ function startEditor() {
 
 async function openPanel(me) {
   currentIp = me.ip;
+  power.setLoggedIn(true);
   $('my-ip').textContent = currentIp ? `This computer's public IP right now: ${currentIp}` : '';
   show('panel');
   startEditor();
@@ -339,20 +369,43 @@ setupTabs({
   },
 });
 
-$('login-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
+function showLoginError(message) {
+  $('login-error').textContent = message;
+  $('login-error').hidden = false;
+}
+
+async function logIn(password) {
   $('login-submit').disabled = true;
   $('login-error').hidden = true;
   try {
-    await api('/api/teacher/login', { method: 'POST', body: { password: $('password').value } });
+    await api('/api/teacher/login', { method: 'POST', body: { password } });
     $('password').value = '';
     await openPanel(await api('/api/teacher/me'));
   } catch (error) {
-    $('login-error').textContent = error.message;
-    $('login-error').hidden = false;
+    showLoginError(error.message);
+    // The VM may have been switched off since the page loaded.
+    if (error instanceof ApiError && (error.code === 'lab_off' || error.code === 'lab_starting')) power.refresh();
   } finally {
     $('login-submit').disabled = false;
   }
+}
+
+$('login-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  logIn($('password').value);
+});
+
+$('login-power-button').addEventListener('click', async () => {
+  const password = $('password').value;
+  if (password === '') {
+    showLoginError('Type the password first.');
+    $('password').focus();
+    return;
+  }
+  $('login-error').hidden = true;
+  const problem = await power.powerOn(password);
+  if (problem) showLoginError(problem);
+  else pendingLogin = password;
 });
 
 $('logout').addEventListener('click', async () => {
@@ -404,4 +457,5 @@ async function init() {
 }
 
 showModifierKeys();
+power.refresh();
 init();

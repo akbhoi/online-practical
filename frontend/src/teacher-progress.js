@@ -72,7 +72,7 @@ function activityState(student, running) {
   return { label: running ? 'Working' : 'Took part', className: 'state-ok' };
 }
 
-export function createProgressPanel({ guarded, setStatus, practicalNames }) {
+export function createProgressPanel({ guarded, setStatus, practicalNames, powerWarning = () => null }) {
   let sessions = [];
   let runningSession = null;
   let selectedSessionId = null;
@@ -126,6 +126,11 @@ export function createProgressPanel({ guarded, setStatus, practicalNames }) {
   }
 
   async function startSession() {
+    const powerProblem = powerWarning();
+    if (powerProblem) {
+      setStatus('session-status', powerProblem, 'bad');
+      return;
+    }
     const title = $('session-title').value.trim();
     if (title === '') {
       setStatus('session-status', 'Give the practical a title, for example "Practical 4: GROUP BY".', 'bad');
