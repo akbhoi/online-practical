@@ -47,8 +47,8 @@ function minutesSince(value) {
   return date ? (Date.now() - date.getTime()) / 60000 : null;
 }
 
-function plural(count, word) {
-  return `${count} ${word}${count === 1 ? '' : 's'}`;
+function plural(count, word, many = `${word}s`) {
+  return `${count} ${count === 1 ? word : many}`;
 }
 
 const ANSWER_MARKS = {
@@ -445,6 +445,9 @@ export function createProgressPanel({ guarded, setStatus, practicalNames }) {
       const dbId = `ws-db-${index}`;
       const db = el('select');
       db.id = dbId;
+      // A question added before any practical database existed gets the
+      // first one as soon as there is one.
+      if (!q.database && names.length > 0) q.database = names[0];
       const choices = new Set(names);
       if (q.database) choices.add(q.database);
       if (choices.size === 0) db.append(option('', 'Create a practical database first'));
@@ -521,6 +524,15 @@ export function createProgressPanel({ guarded, setStatus, practicalNames }) {
 
   async function saveWorksheet() {
     editing.title = $('worksheet-title').value;
+    hideDetails('worksheet-errors');
+    if (practicalNames().length === 0) {
+      setStatus(
+        'worksheet-status',
+        'Create a practical database first (Practical databases tab), then pick it for each question.',
+        'bad',
+      );
+      return;
+    }
     const worksheet = {
       title: editing.title,
       questions: editing.questions.map((q) => ({
@@ -581,7 +593,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames }) {
       api('/api/teacher/history/retention', { method: 'POST', body: { days } }),
     );
     if (!saved) return;
-    setStatus('history-status', `Saved. History older than ${plural(saved.days, 'day')} is deleted automatically (${plural(saved.purged, 'query')} removed now).`, 'good');
+    setStatus('history-status', `Saved. History older than ${plural(saved.days, 'day')} is deleted automatically (${plural(saved.purged, 'query', 'queries')} removed now).`, 'good');
     await loadHistoryStats();
   }
 
@@ -591,7 +603,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames }) {
       api('/api/teacher/history/clear', { method: 'POST', body: { confirm: true } }),
     );
     if (!done) return;
-    setStatus('history-status', `Deleted ${plural(done.deleted, 'query')}.`, 'good');
+    setStatus('history-status', `Deleted ${plural(done.deleted, 'query', 'queries')}.`, 'good');
     await Promise.all([loadHistoryStats(), loadOverview()]);
   }
 
