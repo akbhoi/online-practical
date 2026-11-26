@@ -188,37 +188,43 @@ describe('progress tracking', () => {
     assert.equal(list.running.id, session.id);
   });
 
-  it('shows students the questions but never the answers', async () => {
+  it('shows students the questions but never the answer queries', async () => {
     const view = await ok('/v1/student/worksheet', { studentId: ROLL_A, ip: IP });
     assert.equal(view.practical.title, 'XII-A Practical 3');
     assert.deepEqual(
       view.questions.map((x) => Object.keys(x).sort()),
-      Array(3).fill(['database', 'id', 'number', 'prompt', 'submittedAt']),
+      Array(3).fill(['database', 'id', 'number', 'prompt', 'status', 'submittedAt']),
     );
     assert.ok(!JSON.stringify(view).includes('SAL > 50000'));
   });
 
-  it('marks any query with the right result as correct, without telling the student', async () => {
+  it('marks any query with the right result as correct and tells the student', async () => {
     const response = await submit(ROLL_A, q.over, "select ename as name from emp where sal >= 80000 and ename <> 'x';");
     assert.equal(response.status, 200, JSON.stringify(response.body));
     assert.equal(response.body.results[0].kind, 'rows');
     assert.equal(response.body.results[0].rowCount, 2);
     assert.match(response.body.results[1].message, /Saved as your answer to question 1/);
-    const text = JSON.stringify(response.body);
-    assert.ok(!/correct|wrong/i.test(text), text);
+    assert.deepEqual(response.body.verdict, { status: 'correct', reason: null });
+    assert.ok(!JSON.stringify(response.body).includes('SAL > 50000'));
     const again = await ok('/v1/student/worksheet', { studentId: ROLL_A, ip: IP });
     assert.ok(again.questions[0].submittedAt);
-    assert.equal(again.questions[1].submittedAt, null);
+    assert.equal(again.questions[0].status, 'correct');
+    assert.deepEqual([again.questions[1].submittedAt, again.questions[1].status], [null, null]);
   });
 
   it('marks wrong results, wrong order, errors and non-SELECT answers', async () => {
-    assert.equal((await submit(ROLL_B, q.over, 'SELECT ENAME, SAL FROM EMP WHERE SAL > 50000')).status, 200);
+    const wrong = await submit(ROLL_B, q.over, 'SELECT ENAME, SAL FROM EMP WHERE SAL > 50000');
+    assert.equal(wrong.status, 200);
+    assert.deepEqual(wrong.body.verdict, { status: 'wrong', reason: '2 column(s) instead of 1' });
     assert.equal((await submit(ROLL_B, q.ordered, 'SELECT ENAME, SAL FROM EMP WHERE SAL IS NOT NULL ORDER BY SAL')).status, 200);
     assert.equal((await submit(ROLL_A, q.ordered, 'SELECT ENAME, SAL FROM EMP WHERE SAL > 0 ORDER BY 2 DESC')).status, 200);
     const broken = await submit(ROLL_B, q.grouped, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP DEPTNO');
     assert.equal(broken.status, 200);
     assert.equal(broken.body.results[0].kind, 'error');
     assert.equal(broken.body.results[0].code, 1064);
+    assert.equal(broken.body.verdict.status, 'error');
+    const viewB = await ok('/v1/student/worksheet', { studentId: ROLL_B, ip: IP });
+    assert.deepEqual(viewB.questions.map((x) => x.status), ['wrong', 'wrong', 'error']);
     const write = await submit(ROLL_A, q.grouped, 'DELETE FROM EMP');
     assert.equal(write.body.results[0].kind, 'error');
     assert.match(write.body.results[0].message, /must be a SELECT/);

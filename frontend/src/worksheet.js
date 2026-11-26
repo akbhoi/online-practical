@@ -1,12 +1,27 @@
 // The practical worksheet panel on the student console. It lists the
 // questions of the practical that is running and lets the student submit the
-// query in the editor as their answer. Students only see that an answer was
-// saved, never whether it is right: the teacher goes through the answers.
+// query in the editor as their answer. The student sees straight away whether
+// the answer is right, and why not, so they can try again.
 
 import { api, ApiError } from './api.js';
 import { renderFailure, renderRun } from './render.js';
 
 const POLL_MS = 60000;
+
+const VERDICTS = {
+  correct: { mark: '✓', label: 'Correct', className: 'verdict-correct' },
+  wrong: { mark: '✗', label: 'Not right yet', className: 'verdict-wrong' },
+  error: { mark: '✗', label: 'The query has an error', className: 'verdict-wrong' },
+};
+
+// "✓ Correct" or "✗ Not right yet: 2 column(s) instead of 1".
+function verdictLine(status, reason) {
+  const verdict = VERDICTS[status];
+  if (!verdict) return null;
+  const line = el('p', `verdict ${verdict.className}`, `${verdict.mark} ${verdict.label}`);
+  if (status === 'wrong' && reason) line.textContent += `: ${reason}`;
+  return line;
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -34,10 +49,11 @@ export function createWorksheet({ panel, output, getSql, onSessionEnded, focusEd
     const head = el('div', 'worksheet-head');
     head.append(el('h2', '', data.practical.title));
     const done = data.questions.filter((q) => q.submittedAt).length;
-    head.append(el('span', 'muted small', `${done} of ${data.questions.length} answered`));
+    const right = data.questions.filter((q) => q.status === 'correct').length;
+    head.append(el('span', 'muted small', `${right} of ${data.questions.length} correct · ${done} answered`));
     panel.append(head);
     panel.append(
-      el('p', 'muted small', 'Write your query in the box below, then press Submit next to the question. You can submit again to replace an answer.'),
+      el('p', 'muted small', 'Write your query in the box below, then press Submit next to the question. You can submit again as often as you like.'),
     );
     const list = el('ul', 'questions');
     for (const question of data.questions) {
@@ -48,7 +64,13 @@ export function createWorksheet({ panel, output, getSql, onSessionEnded, focusEd
       body.append(prompt);
       body.append(el('span', 'question-db', `in ${question.database}`));
       const side = el('div', 'question-side');
-      side.append(el('span', 'question-state', question.submittedAt ? `Submitted ${timeOf(question.submittedAt)}` : 'Not submitted'));
+      const verdict = VERDICTS[question.status];
+      side.append(
+        verdict
+          ? el('span', `question-state ${verdict.className}`, `${verdict.mark} ${verdict.label}`)
+          : el('span', 'question-state', 'Not submitted'),
+      );
+      if (question.submittedAt) side.lastChild.title = `Last submitted ${timeOf(question.submittedAt)}`;
       const button = el('button', '', question.submittedAt ? 'Submit again' : 'Submit');
       button.type = 'button';
       button.addEventListener('click', () => submit(question, button));
@@ -87,6 +109,8 @@ export function createWorksheet({ panel, output, getSql, onSessionEnded, focusEd
     try {
       const result = await api('/api/submit', { method: 'POST', body: { questionId: question.id, sql } });
       const block = renderRun({ sql, results: result.results });
+      const line = verdictLine(result.verdict?.status, result.verdict?.reason);
+      if (line) block.prepend(line);
       block.prepend(el('p', 'answer-label', `Answer to question ${question.number}`));
       output.prepend(block);
       await refresh();

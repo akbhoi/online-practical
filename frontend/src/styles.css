@@ -179,7 +179,9 @@ button.icon { padding: 2px 8px; line-height: 1.2; }
 .question-side { display: flex; gap: 10px; align-items: center; }
 .question-side button { padding: 4px 12px; font-size: 14px; }
 .question-state { font-size: 14px; color: var(--muted); }
-.question.answered .question-state { color: var(--accent); }
+.question-state.verdict-correct, .verdict-correct { color: var(--success); font-weight: 600; }
+.question-state.verdict-wrong, .verdict-wrong { color: var(--error); font-weight: 600; }
+.verdict { margin: 0; font-size: 16px; }
 .answer-label { margin: 0; font-weight: 700; font-size: 14px; color: var(--accent); }
 
 /* Teacher panel */

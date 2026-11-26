@@ -180,8 +180,10 @@ only allows the page to talk to `VITE_API_BASE`.
    *XII-A Practical 4*), pick the worksheet and press **Start practical**.
    Within a minute every student sees the questions above their SQL box. They
    write a query, press **Submit** next to the question, and see their query's
-   result and "Saved as your answer", never whether it is right. They can
-   submit again; the latest answer counts and attempts are counted.
+   result with **✓ Correct** or **✗ Not right yet** and the reason (for example
+   "2 column(s) instead of 1" or "Right rows in the wrong order"). They never
+   see your answer query. They can submit again; the latest answer counts and
+   attempts are counted.
 3. **During class.** The table under the session refreshes every 15 seconds:
    queries run, errors, the last query, and a status (*Not started*,
    *Working*, *Idle n min* after 10 quiet minutes, *Stuck* after 3 errors in a

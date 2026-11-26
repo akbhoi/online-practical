@@ -9,8 +9,8 @@ import { ValidationError } from './identity.js';
 // answers, start/end of a practical session, the query history of every
 // student, a live overview for the teacher and an end-of-class CSV.
 //
-// Students never see whether an answer is right; only the teacher's routes
-// return the result of a check.
+// Students see whether each of their answers is right, and why not, but
+// never the teacher's answer query.
 
 const SCHEMA_FILE = new URL('../sql/progress-schema.sql', import.meta.url);
 const RETENTION_SETTING = 'history_retention';
@@ -597,16 +597,17 @@ export class ProgressStore {
     return { session, questions: await this.questions(session.worksheetId) };
   }
 
-  // What a student sees: the questions and whether they have submitted each
-  // one. Never whether it is right.
+  // What a student sees: the questions, and for each one they submitted
+  // whether their latest answer is right (students learn from the feedback
+  // straight away). Never the teacher's answer query.
   async studentWorksheet(studentId) {
     const { session, questions } = await this.runningWorksheet();
     if (!session) return { practical: null, questions: [] };
     const [rows] = await this.pool.query(
-      `SELECT question_id, submitted_at FROM ${this.t.answers} WHERE session_id = ? AND student_id = ?`,
+      `SELECT question_id, submitted_at, status FROM ${this.t.answers} WHERE session_id = ? AND student_id = ?`,
       [session.id, studentId],
     );
-    const submitted = new Map(rows.map((r) => [r.question_id, r.submitted_at]));
+    const submitted = new Map(rows.map((r) => [r.question_id, r]));
     return {
       practical: { title: session.title },
       questions: questions.map((q) => ({
@@ -614,13 +615,14 @@ export class ProgressStore {
         number: q.position,
         prompt: q.prompt,
         database: q.database,
-        submittedAt: submitted.get(q.id) ?? null,
+        submittedAt: submitted.get(q.id)?.submitted_at ?? null,
+        status: submitted.get(q.id)?.status ?? null,
       })),
     };
   }
 
   // Checks and stores a student's answer, then returns what the console
-  // shows: the query's own result (like running it) and a confirmation.
+  // shows: the query's own result (like running it) and whether it is right.
   async submitAnswer(studentId, questionId, sql) {
     const { session, questions } = await this.runningWorksheet();
     if (!session) throw new ConflictError('No practical is running right now, so answers cannot be submitted.');
@@ -640,7 +642,11 @@ export class ProgressStore {
       [session.id, question.id, studentId, sql.trim(), verdict.status, verdict.reason],
     );
 
-    const response = { results: [], question: { id: question.id, number: question.position } };
+    const response = {
+      results: [],
+      question: { id: question.id, number: question.position },
+      verdict: { status: verdict.status, reason: verdict.status === 'correct' ? null : verdict.reason },
+    };
     const statement = verdict.result?.statement ?? sql.trim().replace(/;\s*$/, '');
     if (verdict.result) {
       const { maxRows } = this.config.limits;

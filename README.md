@@ -48,9 +48,11 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
 * **Progress tracking.** The teacher starts a practical session with a
   worksheet; students see the questions above their SQL box and submit a
   query as each answer. An answer counts as correct when it returns the same
-  rows as the teacher's answer query, so any correct SQL scores. Only the
-  teacher sees right or wrong: a live class view (who is working, stuck or
-  idle, plus a students × questions grid), each student's answers and full
+  rows as the teacher's answer query, so any correct SQL scores. Students see
+  ✓ or ✗ (with the reason, e.g. "2 column(s) instead of 1") straight away and
+  can try again; they never see the teacher's query. The teacher gets a live
+  class view (who is working, stuck or idle, plus a students × questions
+  grid), each student's answers and full
   query history, and a CSV download at the end of class. History is kept in a
   small table on the VM's MySQL and purged after a retention period the
   teacher sets (90 days by default).
