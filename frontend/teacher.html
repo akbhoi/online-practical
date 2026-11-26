@@ -24,7 +24,13 @@
     </main>
 
     <main id="panel-view" class="panel" hidden>
-      <section class="card">
+      <nav class="tabs" id="tabs" role="tablist" aria-label="Teacher panel sections">
+        <button type="button" role="tab" data-tab="students">Students <span class="count" id="tab-student-count"></span></button>
+        <button type="button" role="tab" data-tab="practicals">Practical databases</button>
+        <button type="button" role="tab" data-tab="settings">Settings</button>
+      </nav>
+
+      <section class="card" data-tab="settings">
         <h2>Who can use the console</h2>
         <label class="switch-row">
           <input type="checkbox" id="restrict" />
@@ -40,7 +46,7 @@
         <p class="muted small" id="my-ip"></p>
       </section>
 
-      <section class="card">
+      <section class="card" data-tab="students">
         <h2>Add or update students</h2>
         <p class="muted small">
           Upload a CSV with columns <code>roll,password,name</code> (name is optional; a header row is fine).
@@ -55,7 +61,7 @@
         <ul class="error-list" id="import-errors" hidden></ul>
       </section>
 
-      <section class="card">
+      <section class="card" data-tab="students">
         <div class="row spread">
           <h2>Students <span class="count" id="student-count"></span></h2>
           <div class="row">
@@ -76,7 +82,7 @@
         </div>
       </section>
 
-      <section class="card">
+      <section class="card" data-tab="practicals">
         <div class="row spread">
           <h2>Practical databases <span class="count" id="practical-count"></span></h2>
           <button type="button" id="refresh-practicals">Refresh</button>
