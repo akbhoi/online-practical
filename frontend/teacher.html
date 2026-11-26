@@ -25,6 +25,108 @@
 
     <main id="panel-view" class="panel" hidden>
       <section class="card">
+        <div class="row spread">
+          <h2>Practical session</h2>
+          <button type="button" id="session-refresh">Refresh</button>
+        </div>
+        <div id="session-start">
+          <p class="muted small">
+            Start a practical when the class begins. While it runs, students see the worksheet above their SQL box and
+            every query they run is recorded for this practical. Students never see whether an answer is right.
+          </p>
+          <div class="row">
+            <input id="session-title" class="grow" maxlength="200" placeholder="Practical title, e.g. XII-A Practical 4: GROUP BY" aria-label="Practical title" />
+            <select id="session-worksheet" aria-label="Worksheet"></select>
+            <button type="button" class="primary" id="session-start-button">Start practical</button>
+          </div>
+        </div>
+        <div id="session-running" class="running-banner" hidden>
+          <div>
+            <strong>Running: <span id="session-running-title"></span></strong>
+            <div class="muted small" id="session-running-meta"></div>
+          </div>
+          <button type="button" class="danger" id="session-end">End practical</button>
+        </div>
+        <span class="status" id="session-status" role="status"></span>
+        <ul class="error-list" id="session-errors" hidden></ul>
+
+        <div class="row">
+          <label for="session-select" class="inline">Show</label>
+          <select id="session-select"></select>
+        </div>
+        <div id="session-view" hidden>
+          <div class="row spread overview-bar">
+            <span class="muted small" id="overview-summary"></span>
+            <div class="row">
+              <button type="button" id="session-recheck" title="Run every answer again, e.g. after changing practical data">Re-check answers</button>
+              <button type="button" id="session-export">Download CSV</button>
+            </div>
+          </div>
+          <span class="status" id="overview-status" role="status"></span>
+          <details id="question-list-box" class="question-list-box" hidden>
+            <summary>Questions</summary>
+            <ol id="question-list"></ol>
+          </details>
+          <div class="table-scroll">
+            <table class="grid overview">
+              <thead id="overview-head"></thead>
+              <tbody id="overview-body"></tbody>
+              <tfoot id="overview-foot"></tfoot>
+            </table>
+          </div>
+          <p class="muted small legend">
+            <span class="mark-correct">✓</span> correct, <span class="mark-wrong">✗</span> wrong result,
+            <span class="mark-error">!</span> error, · not submitted. Click a student to see their answers and every
+            query they ran.
+          </p>
+          <section id="detail" class="detail" hidden aria-live="polite">
+            <div class="row spread">
+              <h3 id="detail-title"></h3>
+              <button type="button" id="detail-close">Close</button>
+            </div>
+            <span class="status" id="detail-status" role="status"></span>
+            <div id="detail-answers-box">
+              <h4>Answers</h4>
+              <ol class="answers" id="detail-answers"></ol>
+            </div>
+            <h4>Queries run <span class="muted small" id="detail-history-note"></span></h4>
+            <ol class="history" id="detail-history"></ol>
+          </section>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row spread">
+          <h2>Worksheets</h2>
+          <button type="button" class="primary" id="worksheet-new">New worksheet</button>
+        </div>
+        <p class="muted small">
+          Each question has your answer query. A student's answer counts as correct when it returns the same rows as
+          yours (column names do not matter, and row order only when you tick it), so different correct queries all
+          count. Answer queries run read-only.
+        </p>
+        <span class="status" id="worksheet-status" role="status"></span>
+        <ul class="error-list" id="worksheet-errors" hidden></ul>
+        <div class="table-scroll">
+          <table class="grid students">
+            <thead><tr><th>Worksheet</th><th>Questions</th><th></th></tr></thead>
+            <tbody id="worksheet-list"></tbody>
+          </table>
+        </div>
+        <div id="worksheet-editor" class="worksheet-editor" hidden>
+          <h3 id="worksheet-editor-title">New worksheet</h3>
+          <label for="worksheet-title">Title</label>
+          <input id="worksheet-title" maxlength="200" placeholder="Practical 4: GROUP BY and HAVING" />
+          <ol class="ws-questions" id="worksheet-questions"></ol>
+          <div class="row">
+            <button type="button" id="worksheet-add-question">Add question</button>
+            <button type="button" class="primary" id="worksheet-save">Save worksheet</button>
+            <button type="button" id="worksheet-cancel">Cancel</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
         <h2>Who can use the console</h2>
         <label class="switch-row">
           <input type="checkbox" id="restrict" />
@@ -112,6 +214,23 @@
           </div>
         </section>
         <section class="output teacher-output" id="output" aria-label="Results" aria-live="polite"></section>
+      </section>
+
+      <section class="card">
+        <h2>Query history storage</h2>
+        <p class="muted small">
+          Every query a student runs is stored on the database server (cut to 2,000 characters). A practical of 40
+          students uses about 2 to 3 MB. Older history is deleted automatically; worksheet answers and marks are kept.
+        </p>
+        <p id="history-stats"></p>
+        <div class="row">
+          <label for="history-days" class="inline">Keep history for</label>
+          <input id="history-days" type="number" min="1" max="3650" step="1" class="days" />
+          <span>days</span>
+          <button type="button" class="primary" id="history-save">Save</button>
+          <button type="button" class="danger" id="history-clear">Delete all history now</button>
+        </div>
+        <span class="status" id="history-status" role="status"></span>
       </section>
     </main>
 

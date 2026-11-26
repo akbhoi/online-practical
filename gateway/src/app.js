@@ -1,9 +1,12 @@
 import { createServer } from 'node:http';
 import { AccessPolicy } from './access-policy.js';
 import { createAdminPool, ensureAdminSchema } from './admin-db.js';
+import { AnswerRunner } from './answer-runner.js';
 import { parseStudentCsv } from './csv.js';
 import { databaseName, normalizeDatabaseChoice, normalizeRoll, ValidationError } from './identity.js';
 import { dummyHash, verifyPassword } from './passwords.js';
+import { ProgressStore } from './progress.js';
+import { progressRoutes } from './progress-routes.js';
 import { QueryRunner } from './query-runner.js';
 import { RateLimiter, TooManyRequestsError } from './rate-limit.js';
 import { SIGNATURE_HEADER, SignatureVerifier, TIMESTAMP_HEADER } from './signing.js';
@@ -73,6 +76,14 @@ export async function createGateway(config, { logger = console } = {}) {
     throw error;
   }
   const policy = new AccessPolicy(store);
+  const progress = new ProgressStore({
+    pool,
+    config,
+    answers: new AnswerRunner({ config, adminPool: pool }),
+    logger,
+  });
+  await progress.ensureSchema();
+  progress.startPurgeSchedule();
   const verifier = new SignatureVerifier(config.sharedSecret);
 
   const loginFailuresByStudent = new RateLimiter({ limit: 10, windowMs: TEN_MINUTES });
@@ -86,6 +97,20 @@ export async function createGateway(config, { logger = console } = {}) {
     if (!(await policy.allows(ip))) {
       throw new HttpError(403, 'The console is open only on the school network right now. Ask your teacher.');
     }
+  }
+
+  function limitStudent(studentId) {
+    const retry = queriesByStudent.hit(studentId);
+    if (retry) throw new TooManyRequestsError(`Slow down: wait ${retry} second(s) before the next query.`, retry);
+  }
+
+  async function requireStudent(body) {
+    await assertNetworkAllowed(typeof body.ip === 'string' ? body.ip : '');
+    const studentId = normalizeRoll(body.studentId);
+    if (!(await store.exists(studentId))) {
+      throw new HttpError(401, 'Your account no longer exists. Ask your teacher.');
+    }
+    return studentId;
   }
 
   const routes = {
@@ -121,9 +146,11 @@ export async function createGateway(config, { logger = console } = {}) {
       if (!(await store.exists(studentId))) {
         throw new HttpError(401, 'Your account no longer exists. Ask your teacher.');
       }
-      const retry = queriesByStudent.hit(studentId);
-      if (retry) throw new TooManyRequestsError(`Slow down: wait ${retry} second(s) before the next query.`, retry);
-      return runner.run(studentId, requireString(body, 'sql'), { database: normalizeDatabaseChoice(body.database) });
+      limitStudent(studentId);
+      const sql = requireString(body, 'sql');
+      const response = await runner.run(studentId, sql, { database: normalizeDatabaseChoice(body.database) });
+      await progress.logRun({ studentId, sql, database: response.database, response });
+      return response;
     },
 
     async 'student/databases'(body) {
@@ -190,6 +217,8 @@ export async function createGateway(config, { logger = console } = {}) {
     async 'teacher/settings/set'(body) {
       return policy.set(body.policy);
     },
+
+    ...progressRoutes({ progress, requireStudent, limitStudent }),
   };
 
   async function handle(req, res) {
@@ -247,6 +276,7 @@ export async function createGateway(config, { logger = console } = {}) {
   async function close() {
     await new Promise((resolve) => server.close(() => resolve()));
     await runner.closeAll();
+    progress.close();
     for (const limiter of [loginFailuresByStudent, loginFailuresByIp, teacherLoginFailures, queriesByStudent]) {
       limiter.close();
     }
@@ -254,5 +284,5 @@ export async function createGateway(config, { logger = console } = {}) {
     await pool.end();
   }
 
-  return { server, store, runner, policy, close };
+  return { server, store, runner, policy, progress, close };
 }

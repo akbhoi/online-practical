@@ -4,6 +4,7 @@ import { fillDatabaseSelect } from './database-picker.js';
 import { createEditor } from './editor.js';
 import { createHistory } from './history.js';
 import { renderFailure, renderRun } from './render.js';
+import { createProgressPanel } from './teacher-progress.js';
 
 const $ = (id) => document.getElementById(id);
 const views = { loading: $('loading-view'), login: $('login-view'), panel: $('panel-view') };
@@ -28,6 +29,7 @@ function setStatus(id, message, kind = '') {
 }
 
 function showLogin(message) {
+  progress.stop();
   editor = null;
   $('editor').replaceChildren();
   $('output').replaceChildren();
@@ -39,7 +41,8 @@ function showLogin(message) {
 
 // Every action goes through here so an expired session sends the teacher
 // back to the login form instead of showing a confusing error.
-async function guarded(statusId, action) {
+// detailsId names a list that shows the gateway's per-line problems.
+async function guarded(statusId, action, detailsId) {
   try {
     return await action();
   } catch (error) {
@@ -48,9 +51,22 @@ async function guarded(statusId, action) {
       return undefined;
     }
     setStatus(statusId, error.message, 'bad');
+    if (detailsId && error.details?.length) {
+      const list = $(detailsId);
+      list.replaceChildren(
+        ...error.details.map((detail) => {
+          const li = document.createElement('li');
+          li.textContent = detail;
+          return li;
+        }),
+      );
+      list.hidden = false;
+    }
     return undefined;
   }
 }
+
+const progress = createProgressPanel({ guarded, setStatus, practicalNames: () => practicalNames });
 
 function formatBytes(bytes) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -243,6 +259,7 @@ async function loadPracticals() {
   renderPracticals(data.databases);
   practicalNames = data.databases.map((d) => d.name);
   setDatabase(currentDatabase);
+  progress.practicalsChanged();
   setStatus('practicals-status', '');
 }
 
@@ -296,6 +313,7 @@ async function openPanel(me) {
   show('panel');
   startEditor();
   await Promise.all([loadSettings(), loadStudents(), loadPracticals()]);
+  await progress.load();
 }
 
 $('login-form').addEventListener('submit', async (event) => {

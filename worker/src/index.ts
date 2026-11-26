@@ -117,6 +117,18 @@ function expiry(role: Role): number {
 
 type Handler = (request: Request, env: Env) => Promise<Response>;
 
+// A teacher route that passes the named body fields to a gateway route.
+// Only listed fields are forwarded; the gateway validates their values.
+function teacherRoute(gatewayPath: string, fields: string[] = []): Handler {
+  return async (request, env) => {
+    await requireSession(request, env, 'teacher');
+    const body = request.method === 'POST' ? await readJson(request) : {};
+    const payload: Record<string, unknown> = {};
+    for (const field of fields) if (field in body) payload[field] = body[field];
+    return json(env, 200, await callGateway(env, gatewayPath, payload));
+  };
+}
+
 const routes: Record<string, Handler> = {
   'POST /api/login': async (request, env) => {
     const body = await readJson(request);
@@ -161,6 +173,26 @@ const routes: Record<string, Handler> = {
       200,
       await callGateway(env, '/v1/student/databases', { studentId: session.studentId, ip: clientIp(request) }),
     );
+  },
+
+  'GET /api/worksheet': async (request, env) => {
+    const session = await requireSession(request, env, 'student');
+    return json(env, 200, await callGateway(env, '/v1/student/worksheet', {
+      studentId: session.studentId,
+      ip: clientIp(request),
+    }));
+  },
+
+  'POST /api/submit': async (request, env) => {
+    const session = await requireSession(request, env, 'student');
+    const body = await readJson(request);
+    if (typeof body.sql !== 'string') throw new HttpError(400, 'sql is required');
+    return json(env, 200, await callGateway(env, '/v1/student/submit', {
+      studentId: session.studentId,
+      questionId: body.questionId,
+      sql: body.sql,
+      ip: clientIp(request),
+    }));
   },
 
   'POST /api/teacher/login': async (request, env) => {
@@ -224,6 +256,21 @@ const routes: Record<string, Handler> = {
     const body = await readJson(request);
     return json(env, 200, await callGateway(env, '/v1/teacher/settings/set', { policy: body.policy }));
   },
+
+  'GET /api/teacher/worksheets': teacherRoute('/v1/teacher/worksheets'),
+  'POST /api/teacher/worksheet/get': teacherRoute('/v1/teacher/worksheet/get', ['id']),
+  'POST /api/teacher/worksheet/save': teacherRoute('/v1/teacher/worksheet/save', ['id', 'worksheet']),
+  'POST /api/teacher/worksheet/delete': teacherRoute('/v1/teacher/worksheet/delete', ['id']),
+  'GET /api/teacher/sessions': teacherRoute('/v1/teacher/session/list'),
+  'POST /api/teacher/session/start': teacherRoute('/v1/teacher/session/start', ['title', 'worksheetId']),
+  'POST /api/teacher/session/end': teacherRoute('/v1/teacher/session/end'),
+  'POST /api/teacher/session/overview': teacherRoute('/v1/teacher/session/overview', ['sessionId']),
+  'POST /api/teacher/session/recheck': teacherRoute('/v1/teacher/session/recheck', ['sessionId']),
+  'POST /api/teacher/session/export': teacherRoute('/v1/teacher/session/export', ['sessionId']),
+  'POST /api/teacher/student-activity': teacherRoute('/v1/teacher/student-activity', ['sessionId', 'roll']),
+  'GET /api/teacher/history/stats': teacherRoute('/v1/teacher/history/stats'),
+  'POST /api/teacher/history/retention': teacherRoute('/v1/teacher/history/retention', ['days']),
+  'POST /api/teacher/history/clear': teacherRoute('/v1/teacher/history/clear', ['confirm']),
 };
 
 export default {

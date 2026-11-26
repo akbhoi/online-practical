@@ -169,6 +169,47 @@ only allows the page to talk to `VITE_API_BASE`.
    students; to change data they copy a table into their own database, for
    example `CREATE TABLE emp AS SELECT * FROM prac_school.emp;`.
 
+## Running a practical and tracking progress
+
+1. **Before class: make a worksheet.** Under **Worksheets → New worksheet**,
+   add each question as students should read it, the practical database it
+   uses, and your own answer query. Tick **Row order matters** only when the
+   question asks for a particular order (ORDER BY). Saving runs every answer
+   query (read-only) and refuses the worksheet if one fails, listing which.
+2. **Start of class.** Under **Practical session**, type a title (for example
+   *XII-A Practical 4*), pick the worksheet and press **Start practical**.
+   Within a minute every student sees the questions above their SQL box. They
+   write a query, press **Submit** next to the question, and see their query's
+   result and "Saved as your answer", never whether it is right. They can
+   submit again; the latest answer counts and attempts are counted.
+3. **During class.** The table under the session refreshes every 15 seconds:
+   queries run, errors, the last query, and a status (*Not started*,
+   *Working*, *Idle n min* after 10 quiet minutes, *Stuck* after 3 errors in a
+   row). Each question column shows ✓ correct, ✗ wrong result, ! error or ·
+   not submitted. Click a student to see each answer with the reason it was
+   marked wrong (for example "2 column(s) instead of 1" or "Right rows in the
+   wrong order") and every query they ran, newest first.
+   An answer is correct when it returns the same rows as yours; column names
+   are ignored, and order only matters if you ticked it. If you change a
+   practical database's data or edit the worksheet during class, press
+   **Re-check answers** (editing the running worksheet re-checks on its own).
+4. **End of class.** Press **End practical** (no more answers are accepted),
+   then **Download CSV**: one row per roll number with queries run, errors,
+   first and last query time, 1/0 per question (blank if not submitted) and
+   the total. Past practicals stay in the **Show** list.
+
+Only one practical runs at a time. Queries run with no practical running are
+still recorded in each student's history (useful for practice at home) but do
+not appear in any practical.
+
+**Storage.** History lives in the `query_log` table of the admin database on
+the VM's MySQL, so it costs nothing extra. Each query is stored once, cut to
+2,000 characters; a 90-minute practical with 40 students is about 6,000 rows,
+2 to 3 MB. History older than the period under **Query history storage** (90
+days by default) is deleted automatically every 6 hours, and **Delete all
+history now** empties it. Worksheet answers and marks are kept when history
+is deleted. Deleting a student deletes their history and answers.
+
 ## Restricting the console to the school network
 
 The teacher page has a switch **Only allow the school network**. Add the

@@ -45,6 +45,17 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
 * **The teacher page** (`/teacher.html`) imports the class from a CSV, resets
   a student's database (or everyone's) to empty, deletes
   students, and switches "school network only" on or off.
+* **Progress tracking.** The teacher starts a practical session with a
+  worksheet; students see the questions above their SQL box and submit a
+  query as each answer. An answer counts as correct when it returns the same
+  rows as the teacher's answer query, so any correct SQL scores. Only the
+  teacher sees right or wrong: a live class view (who is working, stuck or
+  idle, plus a students × questions grid), each student's answers and full
+  query history, and a CSV download at the end of class. History is kept in a
+  small table on the VM's MySQL and purged after a retention period the
+  teacher sets (90 days by default).
+
+  ![Live class view](docs/screenshots/progress.png)
 * **The browser never talks to MySQL**, and MySQL does not listen on any
   network port. The VM has no inbound ports except SSH through Google IAP.
 
