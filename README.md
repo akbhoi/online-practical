@@ -26,7 +26,8 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
 
 * **Students** log in with roll number and password. The gateway checks the
   password (scrypt hash) and the Worker issues a signed, HttpOnly session
-  cookie.
+  cookie. The **teacher password** is a Worker secret checked by the Worker,
+  so the teacher can log in and power the VM on while it is off.
 * **Each roll number has its own MySQL user (`stu_<roll>`) and database
   (`s_<roll>`).** The gateway runs a student's SQL while connected as that
   student's MySQL user, so MySQL itself enforces that nobody can read or
@@ -80,13 +81,15 @@ socket. The tunnel is outbound from the VM, so nothing on the VM is exposed,
 and the gateway's hostname is locked with Cloudflare Access plus a signature
 on every request. It also costs nothing extra: Tunnel and Access are free.
 
-### Why passwords are checked on the VM
+### Why student passwords are checked on the VM
 
 The Workers free plan allows 10 ms of CPU per request. A properly slow
 password hash (scrypt, PBKDF2) does not fit in that, and 40 students logging
 in at the start of a practical would fail. The VM has no such limit, so it
-hashes and verifies passwords; the Worker only signs and checks session
-cookies, which costs one HMAC.
+hashes and verifies student passwords; the Worker only signs and checks
+session cookies, which costs one HMAC. The single teacher password is the
+exception: it is a write-only Worker secret, compared in constant time and
+rate limited, so it needs no slow hash and works while the VM is off.
 
 ## Repository layout
 
@@ -120,9 +123,9 @@ TEST_MYSQL_ADMIN_PASSWORD=local-dev-password npm test
 # Run everything locally
 #   gateway on :8080, Worker on :8788, front end on :5173
 cd gateway && GATEWAY_SHARED_SECRET=... STUDENT_DB_PASSWORD_KEY=... \
-  TEACHER_PASSWORD_HASH="$(printf %s 'teacher-password' | node scripts/hash-password.js)" \
   MYSQL_ADMIN_USER=console_gateway MYSQL_ADMIN_PASSWORD=local-dev-password npm start
 cd worker && cp .dev.vars.example .dev.vars   # fill in the same shared secret
 npm ci && npx wrangler dev --port 8788
-cd frontend && npm ci && VITE_API_BASE=http://localhost:8788 npm run dev
+cd frontend && npm ci && VITE_API_BASE=http://localhost:8788 \
+  VITE_TURNSTILE_SITE_KEY=1x00000000000000000000AA npm run dev   # Turnstile test key: always passes
 ```

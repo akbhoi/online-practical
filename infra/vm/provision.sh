@@ -29,7 +29,9 @@ MYSQL_CNF_TARGET="/etc/mysql/mysql.conf.d/zz-mysql-console.cnf"
 
 log() { printf '\n==> %s\n' "$*"; }
 
-for required in "${REPO_DIR}/gateway/package.json" "${REPO_DIR}/infra/vm/mysql-console.cnf"; do
+for required in "${REPO_DIR}/gateway/package.json" "${REPO_DIR}/infra/vm/mysql-console.cnf" \
+  "${REPO_DIR}/infra/vm/idle-stop.sh" "${REPO_DIR}/infra/vm/mysql-console-idle-stop.service" \
+  "${REPO_DIR}/infra/vm/mysql-console-idle-stop.timer"; do
   if [[ ! -f "${required}" ]]; then
     echo "Missing ${required}. Copy both gateway/ and infra/ to the VM first." >&2
     exit 1
@@ -128,8 +130,6 @@ install -d -m 0750 -o root -g "${APP_USER}" "${CONFIG_DIR}"
 random_secret() { openssl rand -base64 48 | tr -d '\n/+=' | cut -c1-48; }
 
 if [[ ! -f "${ENV_FILE}" ]]; then
-  echo "Choose the teacher password (at least 10 characters). It is stored only as a hash."
-  teacher_hash="$(cd "${REPO_DIR}/gateway" && node scripts/hash-password.js)"
   umask 077
   cat > "${ENV_FILE}" <<EOF
 # Query gateway configuration. Keep this file private (mode 0640, group ${APP_USER}).
@@ -137,7 +137,6 @@ GATEWAY_LISTEN_HOST=127.0.0.1
 GATEWAY_PORT=8080
 GATEWAY_SHARED_SECRET=$(random_secret)
 STUDENT_DB_PASSWORD_KEY=$(random_secret)
-TEACHER_PASSWORD_HASH='${teacher_hash}'
 MYSQL_SOCKET=/var/run/mysqld/mysqld.sock
 MYSQL_ADMIN_USER=console_gateway
 MYSQL_ADMIN_PASSWORD=$(random_secret)
@@ -151,6 +150,9 @@ MAX_STUDENTS=200
 EOF
   umask 022
 fi
+# The teacher password moved to the Worker secret TEACHER_PASSWORD; drop the
+# old hash so nobody mistakes it for the live password.
+sed -i '/^TEACHER_PASSWORD_HASH=/d' "${ENV_FILE}"
 chown root:"${APP_USER}" "${ENV_FILE}"
 chmod 0640 "${ENV_FILE}"
 
@@ -184,6 +186,18 @@ for attempt in $(seq 1 20); do
 done
 echo "Gateway is healthy on 127.0.0.1:8080"
 rm -rf "${APP_DIR}/gateway.old"
+
+log "Installing the idle power-off timer"
+# tr strips Windows line endings in case the files were copied from a PC
+# without the repository's .gitattributes.
+install_lf() { tr -d '\r' < "$1" > "$2" && chmod "$3" "$2"; }
+install_lf "${REPO_DIR}/infra/vm/idle-stop.sh" /usr/local/sbin/mysql-console-idle-stop 0755
+install_lf "${REPO_DIR}/infra/vm/mysql-console-idle-stop.service" /etc/systemd/system/mysql-console-idle-stop.service 0644
+install_lf "${REPO_DIR}/infra/vm/mysql-console-idle-stop.timer" /etc/systemd/system/mysql-console-idle-stop.timer 0644
+systemctl daemon-reload
+systemctl enable --now mysql-console-idle-stop.timer
+echo "The VM powers itself off after 60 minutes without console activity."
+echo "Change that with IDLE_STOP_MINUTES in /etc/mysql-console/idle-stop.env (0 turns it off)."
 
 if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]]; then
   log "Installing the Cloudflare Tunnel service"

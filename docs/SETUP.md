@@ -58,8 +58,7 @@ $ gcloud compute ssh --tunnel-through-iap --zone asia-south1-a mysql-console
 vm$ sudo CLOUDFLARE_TUNNEL_TOKEN='paste-the-token' bash ~/mysql-online/infra/vm/provision.sh
 ```
 
-The script asks you to choose the **teacher password** (at least 10
-characters). It then:
+The script then:
 
 * installs MySQL 8 from Ubuntu, Node.js 22 and `cloudflared`;
 * sets up MySQL with [`infra/vm/mysql-console.cnf`](../infra/vm/mysql-console.cnf):
@@ -109,6 +108,12 @@ Edit [`worker/wrangler.toml`](../worker/wrangler.toml): set the `routes`
 pattern to `sql-api.example.com`, `ALLOWED_ORIGIN` to
 `https://sql.example.com` and `GATEWAY_URL` to `https://sql-gw.example.com`.
 
+First create the **Turnstile** widget for the teacher login (the "verify you
+are human" box): in the Cloudflare dashboard open **Turnstile → Add widget**,
+name it `mysql-console-teacher`, add the hostname `sql.example.com`, keep
+widget mode **Managed** and create it. Copy the **site key** (for step 6) and
+the **secret key** (below).
+
 ```sh
 $ cd worker
 $ npm ci
@@ -117,13 +122,26 @@ $ openssl rand -base64 48 | npx wrangler secret put SESSION_SECRET
 $ npx wrangler secret put GATEWAY_SHARED_SECRET      # paste the value from step 3
 $ npx wrangler secret put CF_ACCESS_CLIENT_ID        # from step 4
 $ npx wrangler secret put CF_ACCESS_CLIENT_SECRET    # from step 4
+$ npx wrangler secret put TEACHER_PASSWORD           # choose it now, 10+ characters
+$ npx wrangler secret put TURNSTILE_SECRET_KEY       # Turnstile secret key
+$ npx wrangler secret put GCP_SERVICE_ACCOUNT_KEY    # optional, step 8
 $ npx wrangler deploy
 ```
 
 `wrangler deploy` creates the DNS record for `sql-api.example.com` because the
 route is a custom domain. The Worker runs on the free plan: it does no
-password hashing (that happens on the VM), so each request uses well under the
-free plan's 10 ms CPU limit.
+password hashing (student passwords are checked on the VM), so each request
+uses well under the free plan's 10 ms CPU limit.
+
+**The teacher password** is the `TEACHER_PASSWORD` secret. It is checked by
+the Worker, so you can log in (and power the VM on, step 8) while the VM is
+off. Cloudflare secrets cannot be read back, not even in the dashboard. Wrong
+guesses are limited to 5 a minute per IP address by the `LOGIN_LIMITER` rate
+limit in `wrangler.toml`, and every attempt needs a fresh Turnstile pass,
+checked by the Worker with Cloudflare before the password. If the rate limit
+binding or `TURNSTILE_SECRET_KEY` is missing, teacher login is refused rather
+than left unprotected. Student login has no Turnstile; restrict it to the
+school network instead (see below).
 
 ## 6. Deploy the front end on Cloudflare Pages
 
@@ -134,7 +152,8 @@ free plan's 10 ms CPU limit.
    * Root directory: `frontend`
    * Build command: `npm run build`
    * Build output directory: `dist`
-   * Environment variable: `VITE_API_BASE` = `https://sql-api.example.com`
+   * Environment variables: `VITE_API_BASE` = `https://sql-api.example.com`
+     and `VITE_TURNSTILE_SITE_KEY` = the Turnstile site key from step 5
 3. Deploy, then **Custom domains → Set up a custom domain** →
    `sql.example.com`.
 
@@ -168,6 +187,148 @@ only allows the page to talk to `VITE_API_BASE`.
    or a practical one) and type SQL. Practical databases are read-only for
    students; to change data they copy a table into their own database, for
    example `CREATE TABLE emp AS SELECT * FROM prac_school.emp;`.
+
+## 8. Power control: turning the VM on and off from the teacher page
+
+The VM only needs to run during school hours. With this set up, the teacher
+page shows the lab server's state at the top (**Lab server on**, **starting**,
+**off**) with a **Power on** / **Power off** button, and:
+
+* The VM starts **only when the teacher presses Power on**. Starting takes
+  about a minute; the page waits until the gateway answers and then shows
+  **Lab server on**. Logging in works while the VM is off, because the
+  teacher password is checked by the Worker (step 5).
+* **Start practical** refuses while the lab server is not on, and tells you
+  to power it on first.
+* **Power off** asks for confirmation, and asks again if a practical is still
+  running.
+* Students see "The lab server is switched off. Ask your teacher to turn it
+  on." instead of an error.
+* **Idle power-off:** the VM powers itself off after **60 minutes** with no
+  console activity (logins, queries, submits, teacher changes; pages left
+  open do not count). A freshly started VM always gets the full 60 minutes.
+* **Daily power-off at 4:30 PM IST**, by a GCP instance schedule, in case
+  anything kept it on.
+
+A stopped VM costs only its disk (about US$2 a month for 20 GB).
+
+The Worker does the starting and stopping. It calls Google Cloud as a
+service account that can do exactly three things (read the VM's status,
+start it, stop it) on this one VM and nothing else. Its key is stored as a
+Worker secret, so it never reaches a browser.
+
+The commands below are for **PowerShell on Windows** with `gcloud` installed
+and logged in (`gcloud auth login`). Each command is one line; paste them one
+at a time. Set `$PROJECT` once per PowerShell window.
+
+### 8.1 Create the service account and its role
+
+```powershell
+$PROJECT = "your-gcp-project"
+gcloud config set project "$PROJECT"
+
+gcloud iam service-accounts create mysql-console-power --display-name="MySQL console power control"
+
+gcloud iam roles create mysqlConsolePower --project="$PROJECT" --title="MySQL console power" --description="Read, start and stop the MySQL console VM" --permissions="compute.instances.get,compute.instances.start,compute.instances.stop" --stage=GA
+```
+
+Grant the role **on the VM only**, not on the project, so the account cannot
+touch any other VM:
+
+```powershell
+gcloud compute instances add-iam-policy-binding mysql-console --zone=asia-south1-a --member="serviceAccount:mysql-console-power@$PROJECT.iam.gserviceaccount.com" --role="projects/$PROJECT/roles/mysqlConsolePower"
+```
+
+### 8.2 Create a key and store it in the Worker
+
+Run these in the repository's `worker` folder:
+
+```powershell
+cd worker
+gcloud iam service-accounts keys create power-key.json --iam-account="mysql-console-power@$PROJECT.iam.gserviceaccount.com"
+Get-Content power-key.json -Raw | npx wrangler secret put GCP_SERVICE_ACCOUNT_KEY
+Remove-Item power-key.json
+```
+
+Delete the file straight away as shown: the key is now only in Cloudflare.
+If `keys create` fails with *"Key creation is not allowed on this service
+account"*, your Google Cloud organisation enforces the policy
+`iam.disableServiceAccountKeyCreation`; an organisation admin has to allow
+keys for this project.
+
+`worker/wrangler.toml` already names the VM (`GCP_ZONE = "asia-south1-a"`,
+`GCP_INSTANCE = "mysql-console"`); the project is read from the key. Deploy:
+
+```powershell
+npx wrangler deploy
+```
+
+Open the teacher page: the top bar should show **Lab server on**.
+
+### 8.3 Daily power-off at 4:30 PM IST
+
+```powershell
+gcloud compute resource-policies create instance-schedule mysql-console-daily-stop --region=asia-south1 --vm-stop-schedule="30 16 * * *" --timezone=Asia/Kolkata --description="Power off the MySQL console VM at 4:30 PM IST"
+```
+
+The schedule is run by Google's *Compute Engine Service Agent*, which needs
+permission to stop VMs. Find the project number, then grant it the role
+(replace `123456789012` with the number printed):
+
+```powershell
+gcloud projects describe "$PROJECT" --format="value(projectNumber)"
+gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:service-123456789012@compute-system.iam.gserviceaccount.com" --role="roles/compute.instanceAdmin.v1"
+```
+
+Attach the schedule to the VM:
+
+```powershell
+gcloud compute instances add-resource-policies mysql-console --zone=asia-south1-a --resource-policies=mysql-console-daily-stop
+```
+
+Check it: `gcloud compute resource-policies describe mysql-console-daily-stop --region=asia-south1`.
+Google may run a scheduled stop a few minutes late. To change the time later,
+detach the policy (`gcloud compute instances remove-resource-policies ...`
+with the same arguments), delete it, and create it again.
+
+### 8.4 Idle power-off on the VM
+
+The idle check is installed by `provision.sh`. On an existing VM, copy the
+updated `gateway` and `infra` folders and run it again. In PowerShell, do not
+use `~` in the destination (Windows tools do not expand it); a path without
+it is relative to your home folder on the VM:
+
+```powershell
+gcloud compute scp --tunnel-through-iap --zone asia-south1-a --recurse ./gateway ./infra mysql-console:mysql-online/
+gcloud compute ssh --tunnel-through-iap --zone asia-south1-a mysql-console --command "sudo bash mysql-online/infra/vm/provision.sh"
+```
+
+Check that the timer runs and what it decided last:
+
+```sh
+vm$ systemctl list-timers mysql-console-idle-stop.timer --no-pager
+vm$ journalctl -u mysql-console-idle-stop -n 5 --no-pager
+```
+
+To use another idle time, create `/etc/mysql-console/idle-stop.env` with a
+line such as `IDLE_STOP_MINUTES=90` (`0` turns idle power-off off). It is read
+at every check, so no restart is needed.
+
+### If power control does not work
+
+* **The power chip never appears.** `GCP_SERVICE_ACCOUNT_KEY` is not set, or
+  the Worker was not deployed after setting it.
+* **"Google Cloud refused the request"** in the top bar. The role binding in
+  8.1 is missing or on the wrong VM. `npx wrangler tail` shows Google's exact
+  message.
+* **Google's message mentions `iam.serviceAccounts.actAs`** when starting.
+  The VM runs as the default compute service account, and your project
+  requires permission to use it. Allow the power account to use it:
+  `gcloud iam service-accounts add-iam-policy-binding NUMBER-compute@developer.gserviceaccount.com --member="serviceAccount:mysql-console-power@$PROJECT.iam.gserviceaccount.com" --role="roles/iam.serviceAccountUser"`
+  (`NUMBER` is the project number from 8.3).
+* **Power on works but the page stays on "starting" for more than 3 minutes.**
+  The VM booted but the gateway or the tunnel did not start; check
+  `systemctl status mysql-console-gateway cloudflared` on the VM.
 
 ## Running a practical and tracking progress
 
@@ -261,11 +422,10 @@ for current Mumbai rates. As a rough guide for running all month:
 * Cloudflare Pages, Workers (free plan, 100,000 requests a day), Tunnel and
   Access (free for up to 50 users): US$0.
 
-To cut the VM cost by about two thirds, stop it outside school hours with a
-GCP **instance schedule** (Compute Engine → VM instances → Instance schedules),
-for example start 08:00 and stop 18:00 IST on weekdays. A stopped VM costs
-only its disk. The console shows "The database server is offline right now"
-while it is stopped.
+With power control (step 8) the VM runs only between the teacher pressing
+**Power on** and the next power-off (button, 60 idle minutes, or 4:30 PM
+IST), so you pay for those hours plus the disk. A stopped VM also releases its
+external IPv4 address, so that charge stops too.
 
 ## Operations
 
@@ -279,13 +439,15 @@ Always use `provision.sh` rather than copying code by hand: the gateway refuses
 to start if its MySQL account lacks a privilege the new code needs, and says
 so in `journalctl -u mysql-console-gateway`.
 
-**Changing the teacher password.**
+**Changing the teacher password.** In the `worker` folder:
 
 ```sh
-vm$ cd /opt/mysql-console/gateway && sudo node scripts/hash-password.js
-vm$ sudo nano /etc/mysql-console/gateway.env      # replace TEACHER_PASSWORD_HASH='...'
-vm$ sudo systemctl restart mysql-console-gateway
+$ npx wrangler secret put TEACHER_PASSWORD
 ```
+
+It takes effect within seconds; no deploy is needed. Teacher sessions already
+logged in stay valid until they expire (4 hours); to end them at once, also
+put a new `SESSION_SECRET` (this logs students out too).
 
 **Rotating the shared secret.** Change `GATEWAY_SHARED_SECRET` in
 `/etc/mysql-console/gateway.env`, restart the gateway, then run

@@ -11,7 +11,7 @@ import { after, before, describe, it } from 'node:test';
 import mysql from 'mysql2/promise';
 import { createGateway } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
-import { hashPassword, studentMysqlPassword } from '../src/passwords.js';
+import { studentMysqlPassword } from '../src/passwords.js';
 import { sign } from '../src/signing.js';
 
 const SECRET = 'test-shared-secret-0123456789abcdef';
@@ -67,7 +67,6 @@ before(async () => {
   config = loadConfig({
     GATEWAY_SHARED_SECRET: SECRET,
     STUDENT_DB_PASSWORD_KEY: 'test-student-db-key-0123456789abcdef',
-    TEACHER_PASSWORD_HASH: await hashPassword('teacher-password'),
     MYSQL_SOCKET: process.env.TEST_MYSQL_SOCKET,
     MYSQL_ADMIN_USER: process.env.TEST_MYSQL_ADMIN_USER || 'console_gateway',
     MYSQL_ADMIN_PASSWORD: process.env.TEST_MYSQL_ADMIN_PASSWORD,
@@ -104,11 +103,6 @@ describe('gateway', () => {
     assert.equal(unsigned.status, 401);
     assert.equal((await call('/v1/teacher/students', {}, { secret: 'x'.repeat(40) })).status, 401);
     assert.equal((await call('/v1/teacher/students', {}, { timestamp: String(Date.now() - 300000) })).status, 401);
-  });
-
-  it('checks the teacher password', async () => {
-    assert.equal((await call('/v1/teacher/login', { password: 'nope', ip: '1.2.3.4' })).status, 401);
-    assert.equal((await call('/v1/teacher/login', { password: 'teacher-password', ip: '1.2.3.4' })).status, 200);
   });
 
   it('rejects an invalid CSV without importing anything', async () => {
@@ -255,6 +249,14 @@ describe('gateway', () => {
     const unknown = await call('/v1/student/login', { roll: '777', password: 'alpha-pass', ip: '198.51.100.10' });
     assert.equal(unknown.status, 401);
     assert.equal(unknown.body.error, bad.body.error);
+  });
+
+  it('confirms a saved student login on page reload', async () => {
+    const ok = await call('/v1/student/session', { studentId: ROLL_A, ip: '198.51.100.10' });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.body, { ok: true });
+    const gone = await call('/v1/student/session', { studentId: '777', ip: '198.51.100.10' });
+    assert.equal(gone.status, 401);
   });
 
   it('runs SELECT on practical data, case-insensitively', async () => {

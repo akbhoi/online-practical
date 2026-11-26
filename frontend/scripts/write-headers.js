@@ -24,7 +24,10 @@ const csp = [
   // and reports to /cdn-cgi/rum on this origin (or cloudflareinsights.com when
   // the beacon is added by hand). Cloudflare's bot checks call
   // /cdn-cgi/challenge-platform on this origin.
-  "script-src 'self' https://static.cloudflareinsights.com",
+  // Turnstile (the teacher login's human check) loads its script and an
+  // iframe from challenges.cloudflare.com.
+  "script-src 'self' https://static.cloudflareinsights.com https://challenges.cloudflare.com",
+  "frame-src https://challenges.cloudflare.com",
   // CodeMirror injects its own <style> elements.
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",

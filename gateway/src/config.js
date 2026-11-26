@@ -34,11 +34,6 @@ function integer(env, name, fallback, { min, max }) {
 }
 
 export function loadConfig(env = process.env) {
-  const teacherPasswordHash = required(env, 'TEACHER_PASSWORD_HASH');
-  if (!teacherPasswordHash.startsWith('scrypt$')) {
-    throw new Error('TEACHER_PASSWORD_HASH must be generated with "npm run hash-password"');
-  }
-
   const socketPath = env.MYSQL_SOCKET?.trim() || '/var/run/mysqld/mysqld.sock';
 
   return Object.freeze({
@@ -46,7 +41,8 @@ export function loadConfig(env = process.env) {
     listenPort: integer(env, 'GATEWAY_PORT', 8080, { min: 1, max: 65535 }),
     sharedSecret: secret(env, 'GATEWAY_SHARED_SECRET'),
     studentDbPasswordKey: secret(env, 'STUDENT_DB_PASSWORD_KEY'),
-    teacherPasswordHash,
+    // File touched on console activity, read by the VM's idle power-off.
+    activityFile: env.ACTIVITY_FILE?.trim() || null,
     mysql: Object.freeze({
       socketPath,
       adminUser: required(env, 'MYSQL_ADMIN_USER'),

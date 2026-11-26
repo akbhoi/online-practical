@@ -16,12 +16,32 @@ routes = [
 ALLOWED_ORIGIN = "https://mysql.akbhoi.com"
 # Public hostname of the Cloudflare Tunnel that leads to the query gateway.
 GATEWAY_URL = "https://mysql-gw.akbhoi.com"
+# The VM the teacher page powers on and off (docs/SETUP.md, "Power control").
+# The GCP project comes from the service account key; set GCP_PROJECT_ID here
+# only if the VM is in another project.
+GCP_ZONE = "asia-south1-a"
+GCP_INSTANCE = "mysql-console"
 
 # Secrets (set with `npx wrangler secret put NAME`, never in this file):
 #   SESSION_SECRET           random, 32+ characters
 #   GATEWAY_SHARED_SECRET    same value as GATEWAY_SHARED_SECRET on the VM
 #   CF_ACCESS_CLIENT_ID      Cloudflare Access service token ID
 #   CF_ACCESS_CLIENT_SECRET  Cloudflare Access service token secret
+#   TEACHER_PASSWORD         the teacher password, 10+ characters
+#   TURNSTILE_SECRET_KEY     secret key of the teacher login's Turnstile widget
+#   GCP_SERVICE_ACCOUNT_KEY  JSON key of the power-control service account
+#                            (optional; without it the power buttons are hidden)
+
+# Limits teacher password guesses to 5 a minute per IP address. Teacher login
+# is refused without it. namespace_id is any number not used by another rate
+# limiter in your account.
+[[ratelimits]]
+name = "LOGIN_LIMITER"
+namespace_id = "4711"
+
+  [ratelimits.simple]
+  limit = 5
+  period = 60
 
 [observability]
 enabled = true

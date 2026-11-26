@@ -9,10 +9,12 @@ if (!API_BASE) {
 }
 
 export class ApiError extends Error {
-  constructor(status, message, details) {
+  constructor(status, message, details, code) {
     super(message);
     this.status = status;
     this.details = details;
+    // Machine-readable reason, e.g. 'lab_off' when the VM is switched off.
+    this.code = code;
   }
 }
 
@@ -35,7 +37,7 @@ export async function api(path, { method = 'GET', body } = {}) {
     throw new ApiError(response.status, `The console server sent an unexpected response (HTTP ${response.status}).`);
   }
   if (!response.ok) {
-    throw new ApiError(response.status, data.error ?? `Request failed (HTTP ${response.status})`, data.details);
+    throw new ApiError(response.status, data.error ?? `Request failed (HTTP ${response.status})`, data.details, data.code);
   }
   return data;
 }

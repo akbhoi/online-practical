@@ -5,7 +5,9 @@ import { createEditor, showModifierKeys } from './editor.js';
 import { createHistory } from './history.js';
 import { setupTabs } from './teacher-tabs.js';
 import { renderFailure, renderRun } from './render.js';
+import { createPowerControl } from './teacher-power.js';
 import { createProgressPanel } from './teacher-progress.js';
+import { mountTurnstile } from './turnstile.js';
 
 const $ = (id) => document.getElementById(id);
 const views = { loading: $('loading-view'), login: $('login-view'), panel: $('panel-view') };
@@ -17,6 +19,9 @@ let running = false;
 // databases that exist.
 let currentDatabase = null;
 let practicalNames = [];
+// The login form's Turnstile widget, rendered the first time the form shows.
+let humanCheck = null;
+let humanCheckLoading = false;
 
 function show(name) {
   for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
@@ -31,6 +36,7 @@ function setStatus(id, message, kind = '') {
 
 function showLogin(message) {
   progress.stop();
+  power.setLoggedIn(false);
   editor = null;
   $('editor').replaceChildren();
   $('output').replaceChildren();
@@ -38,6 +44,34 @@ function showLogin(message) {
   $('login-error').hidden = !message;
   $('login-error').textContent = message ?? '';
   $('password').focus();
+  prepareHumanCheck();
+}
+
+// Log in stays disabled until Turnstile has a token for this attempt.
+function prepareHumanCheck() {
+  if (humanCheck) {
+    humanCheck.reset();
+    return;
+  }
+  if (humanCheckLoading) return;
+  humanCheckLoading = true;
+  $('login-submit').disabled = true;
+  mountTurnstile($('turnstile'), {
+    action: 'teacher-login',
+    onChange: (ready) => {
+      $('login-submit').disabled = !ready;
+    },
+  })
+    .then((check) => {
+      humanCheck = check;
+    })
+    .catch((error) => {
+      console.error('Turnstile failed to load', error);
+      showLoginError(error.message);
+    })
+    .finally(() => {
+      humanCheckLoading = false;
+    });
 }
 
 // Every action goes through here so an expired session sends the teacher
@@ -67,7 +101,25 @@ async function guarded(statusId, action, detailsId) {
   }
 }
 
-const progress = createProgressPanel({ guarded, setStatus, practicalNames: () => practicalNames });
+const progress = createProgressPanel({
+  guarded,
+  setStatus,
+  practicalNames: () => practicalNames,
+  powerWarning: () => power.notReadyMessage(),
+});
+
+const power = createPowerControl({
+  onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
+  // The VM finished starting: reload the panel, whose lists failed to load
+  // while it was off.
+  onReady: async () => {
+    if (!views.panel.hidden) {
+      setStatus('session-status', 'The lab server is on.', 'good');
+      await Promise.all([loadSettings(), loadStudents(), loadPracticals()]);
+      await progress.load();
+    }
+  },
+});
 
 function formatBytes(bytes) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -310,6 +362,7 @@ function startEditor() {
 
 async function openPanel(me) {
   currentIp = me.ip;
+  power.setLoggedIn(true);
   $('my-ip').textContent = currentIp ? `This computer's public IP right now: ${currentIp}` : '';
   show('panel');
   startEditor();
@@ -339,20 +392,35 @@ setupTabs({
   },
 });
 
-$('login-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
+function showLoginError(message) {
+  $('login-error').textContent = message;
+  $('login-error').hidden = false;
+}
+
+async function logIn(password) {
+  const turnstileToken = humanCheck?.token() ?? '';
+  if (turnstileToken === '') {
+    showLoginError('Wait for the "verify you are human" check to finish, then log in.');
+    return;
+  }
   $('login-submit').disabled = true;
   $('login-error').hidden = true;
   try {
-    await api('/api/teacher/login', { method: 'POST', body: { password: $('password').value } });
+    await api('/api/teacher/login', { method: 'POST', body: { password, turnstileToken } });
     $('password').value = '';
     await openPanel(await api('/api/teacher/me'));
   } catch (error) {
-    $('login-error').textContent = error.message;
-    $('login-error').hidden = false;
+    showLoginError(error.message);
   } finally {
-    $('login-submit').disabled = false;
+    // The token is used up either way; the widget fetches a new one and
+    // enables Log in again.
+    humanCheck.reset();
   }
+}
+
+$('login-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  logIn($('password').value);
 });
 
 $('logout').addEventListener('click', async () => {
@@ -404,4 +472,5 @@ async function init() {
 }
 
 showModifierKeys();
+power.refresh();
 init();
