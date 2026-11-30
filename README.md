@@ -62,6 +62,16 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   teacher sets (90 days by default).
 
   ![Live class view](docs/screenshots/progress.png)
+* **Bulk question import.** Instead of typing questions one by one, the
+  teacher can write them in Excel (or have an AI tool generate them) and add
+  them to a worksheet from an `.xlsx`, `.csv`, tab-separated `.tsv`/`.txt` or
+  `.json` file. The worksheet editor offers an Excel and a CSV template with
+  the columns `question`, `database`, `answer_sql` and `order_matters`; header
+  names are matched loosely (`Question Text`, `DB`, `Answer SQL` all work) and
+  extra columns are skipped. Every row is checked in the browser and shown in
+  a preview with the problems in each row; the good rows are added to the
+  worksheet, and saving it runs every answer query as usual. A JSON file is a
+  list of objects with the same keys, or `{ "title": ..., "questions": [...] }`.
 * **The browser never talks to MySQL**, and MySQL does not listen on any
   network port. The VM has no inbound ports except SSH through Google IAP.
 

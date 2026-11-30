@@ -463,6 +463,19 @@ pre.sql { margin: 4px 0 0; font-family: var(--mono); font-size: 13px; white-spac
 .ws-question label { font-size: 13px; margin-top: 10px; }
 .ws-question textarea.prose { font-family: var(--sans); }
 .ws-question .row { margin-top: 0; }
+.ws-import { margin-top: 14px; padding: 4px 16px 14px; border: 1px dashed var(--border); border-radius: var(--radius); }
+.ws-import .row button { padding: 4px 12px; font-size: 13px; }
+.ws-import-preview { margin-top: 10px; }
+.import-preview { width: 100%; margin-top: 10px; font-family: var(--sans); font-size: 14px; }
+.import-preview td { white-space: normal; }
+.import-preview td.num, .import-preview td.mono { white-space: nowrap; }
+.import-preview td.num { text-align: right; color: var(--muted); }
+.import-preview td.import-prompt { min-width: 260px; max-width: 520px; }
+.import-preview td.import-check { min-width: 180px; }
+.grid.import-preview tbody tr.import-bad td { background: var(--error-bg); }
+.grid.import-preview tbody tr.import-bad td.import-check { color: var(--error); }
+.import-note { color: var(--warn); font-size: 13px; }
+.import-warning { color: var(--warn); background: var(--warn-soft); border-radius: var(--radius-sm); padding: 6px 10px; margin: 10px 0 0; }
 .small-switch { font-weight: 400; font-size: 14px; margin-top: 12px; }
 .small-switch input { width: 18px; height: 18px; }
 input.days { width: 90px; }

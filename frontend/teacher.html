@@ -114,7 +114,10 @@
       <section class="card" data-tab="worksheets">
         <div class="row spread">
           <h2>Worksheets</h2>
-          <button type="button" class="primary" id="worksheet-new">New worksheet</button>
+          <div class="row">
+            <button type="button" id="worksheet-import-new">New worksheet from a file</button>
+            <button type="button" class="primary" id="worksheet-new">New worksheet</button>
+          </div>
         </div>
         <p class="muted small">
           Each question has your answer query. A student's answer counts as correct when it returns the same rows as
@@ -133,6 +136,18 @@
           <h3 id="worksheet-editor-title">New worksheet</h3>
           <label for="worksheet-title">Title</label>
           <input id="worksheet-title" maxlength="200" placeholder="Practical 4: GROUP BY and HAVING" />
+          <div class="ws-import">
+            <div class="row">
+              <strong>Add questions from a file</strong>
+              <button type="button" id="ws-import-choose">Choose file…</button>
+              <span class="muted small">Excel (.xlsx), CSV, tab-separated text or JSON. Template:</span>
+              <button type="button" class="link" id="ws-template-xlsx">Excel</button>
+              <button type="button" class="link" id="ws-template-csv">CSV</button>
+              <input type="file" id="ws-import-file" hidden />
+            </div>
+            <span class="status" id="ws-import-status" role="status"></span>
+            <div id="ws-import-preview" class="ws-import-preview" hidden></div>
+          </div>
           <ol class="ws-questions" id="worksheet-questions"></ol>
           <div class="row">
             <button type="button" id="worksheet-add-question">Add question</button>

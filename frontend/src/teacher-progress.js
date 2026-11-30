@@ -3,6 +3,7 @@
 // history storage settings. Every value is inserted with textContent.
 
 import { api } from './api.js';
+import { createQuestionImport } from './question-import.js';
 
 const POLL_MS = 15000;
 const STUCK_ERRORS = 3;
@@ -407,6 +408,22 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
     }
   }
 
+  const isBlank = (q) => q.id === null && q.prompt.trim() === '' && q.referenceSql.trim() === '';
+
+  // Questions from a file go after the ones already written; blank new
+  // questions (the one a new worksheet starts with) are replaced.
+  const importer = createQuestionImport({
+    practicalNames,
+    questionCount: () => (editing === null ? 0 : editing.questions.filter((q) => !isBlank(q)).length),
+    onImport(questions, title) {
+      if (editing === null) return;
+      editing.title = $('worksheet-title').value;
+      if (editing.title.trim() === '' && title) editing.title = title.slice(0, 200);
+      editing.questions = [...editing.questions.filter((q) => !isBlank(q)), ...questions.map((q) => ({ id: null, ...q }))];
+      renderEditor();
+    },
+  });
+
   function blankQuestion() {
     const names = practicalNames();
     return { id: null, prompt: '', database: names[0] ?? '', referenceSql: '', orderMatters: false };
@@ -415,7 +432,10 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
   function renderEditor() {
     const box = $('worksheet-editor');
     box.hidden = editing === null;
-    if (editing === null) return;
+    if (editing === null) {
+      importer.reset();
+      return;
+    }
     $('worksheet-editor-title').textContent = editing.id === null ? 'New worksheet' : 'Edit worksheet';
     $('worksheet-title').value = editing.title;
     const list = $('worksheet-questions');
@@ -511,6 +531,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
 
   function newWorksheet() {
     editing = { id: null, title: '', questions: [blankQuestion()] };
+    importer.reset();
     hideDetails('worksheet-errors');
     setStatus('worksheet-status', '');
     renderEditor();
@@ -521,6 +542,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
     const data = await guarded('worksheet-status', () => api('/api/teacher/worksheet/get', { method: 'POST', body: { id } }));
     if (!data) return;
     editing = data;
+    importer.reset();
     hideDetails('worksheet-errors');
     setStatus('worksheet-status', '');
     renderEditor();
@@ -633,6 +655,10 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
     for (const tr of $('overview-body').children) tr.classList.remove('selected');
   });
   $('worksheet-new').addEventListener('click', newWorksheet);
+  $('worksheet-import-new').addEventListener('click', () => {
+    newWorksheet();
+    importer.choose();
+  });
   $('worksheet-title').addEventListener('input', () => {
     if (editing !== null) editing.title = $('worksheet-title').value;
   });
@@ -671,6 +697,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
     // The list of practical databases changed: refresh the editor's choices.
     practicalsChanged() {
       if (editing !== null) renderEditor();
+      importer.practicalsChanged();
     },
   };
 }
