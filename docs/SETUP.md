@@ -164,26 +164,39 @@ only allows the page to talk to `VITE_API_BASE`.
 
 1. Open `https://sql.example.com/teacher.html` and log in with the teacher
    password.
-2. Prepare a CSV, one student per line. The name column is optional and a
-   header row is fine. Passwords need at least 6 characters.
+2. Prepare a CSV, one student per line: username, password, and optionally
+   name and class. With a header row the columns can be in any order
+   (`roll` works as the username column, as in older files). Usernames are
+   letters and digits, unique across all classes, so give roll numbers a class
+   prefix (`12a01`). Passwords need at least 6 characters.
 
    ```csv
-   roll,password,name
-   1201,kite-4821,Aarav Sharma
-   1202,lamp-9374,Diya Patel
+   username,password,name,class
+   12a01,kite-4821,Aarav Sharma,XII A
+   12a02,lamp-9374,Diya Patel,XII A
+   11b01,moon-1185,,XI B
    ```
 
-3. **Add or update students → Import**. Each new student gets a MySQL user
-   `stu_<roll>` and an empty database `s_<roll>`, where they create their own
-   tables. Importing again with the same roll numbers changes passwords and names
-   only; it never touches student data.
+3. **Students → Add or update students → Import**. Classes named in the file
+   are created. Each new student gets a MySQL user `stu_<username>` and an
+   empty database `s_<username>`, where they create their own tables.
+   Importing again with the same usernames changes password, name and class
+   only, and a blank cell keeps what is there; it never touches student data.
+   A student without a name is asked for it when they first log in. They can
+   set it once; after that only the teacher can change it.
+
+   Students cannot change their username, password or name. Use **Edit** in
+   the student list to change any of them, or to move a student to another
+   class. A new username or password logs the student out at once; their
+   databases and marks stay. **Reset all databases** resets the students the
+   **Show** filter lists, so pick a class first.
 4. Create the practical databases for the class under **Practical databases**
    on the teacher page: type or paste SQL and press **Run** (Ctrl+Enter).
    Names must start with `prac_`. A ready-made one with the CBSE `STUDENT`,
    `EMP` and `DEPT` tables is in
    [`docs/examples/prac_school.sql`](examples/prac_school.sql).
-5. Students open `https://sql.example.com`, log in with roll number and
-   password, pick a database from the **Database** list (their own `s_<roll>`
+5. Students open `https://sql.example.com`, log in with username and
+   password, pick a database from the **Database** list (their own `s_<id>`
    or a practical one) and type SQL. Practical databases are read-only for
    students; to change data they copy a table into their own database, for
    example `CREATE TABLE emp AS SELECT * FROM prac_school.emp;`.
@@ -337,9 +350,9 @@ at every check, so no restart is needed.
    uses, and your own answer query. Tick **Row order matters** only when the
    question asks for a particular order (ORDER BY). Saving runs every answer
    query (read-only) and refuses the worksheet if one fails, listing which.
-2. **Start of class.** Under **Practical session**, type a title (for example
-   *XII-A Practical 4*), pick the worksheet and press **Start practical**.
-   Within a minute every student sees numbered question tiles on the left and
+2. **Start of class.** Under **Practical session**, pick the class, type a
+   title (for example *Practical 4*), pick the worksheet and press **Start
+   practical**. Within a minute every student of that class sees numbered question tiles on the left and
    the chosen question in large type above their SQL box. They write a query
    and press **Run**: a SELECT in the question's database shows its result
    with **✓ Correct** or **✗ Not right yet** and the reason (for example
@@ -363,13 +376,16 @@ at every check, so no restart is needed.
    practical database's data or edit the worksheet during class, press
    **Re-check answers** (editing the running worksheet re-checks on its own).
 4. **End of class.** Press **End practical** (no more answers are accepted),
-   then **Download CSV**: one row per roll number with queries run, errors,
+   then **Download CSV**: one row per student of the class with queries run, errors,
    first and last query time, 1/0 per question (blank if not submitted) and
    the total. Past practicals stay in the **Show** list.
 
-Only one practical runs at a time. Queries run with no practical running are
-still recorded in each student's history (useful for practice at home) but do
-not appear in any practical.
+Each class can have one practical running, and several classes can run
+theirs at the same time; the class view lists only that class. A practical
+for **All classes** (every student, including those with no class) runs on
+its own. Queries run with no practical running for the student's class are
+still recorded in their history (useful for practice at home) but do not
+appear in any practical.
 
 **Storage.** History lives in the `query_log` table of the admin database on
 the VM's MySQL, so it costs nothing extra. Each query is stored once, cut to
@@ -439,6 +455,16 @@ Always use `provision.sh` rather than copying code by hand: the gateway refuses
 to start if its MySQL account lacks a privilege the new code needs, and says
 so in `journalctl -u mysql-console-gateway`.
 
+**Upgrading to classes.** The first gateway start with the classes update
+changes the admin database by itself (`journalctl` shows "Migrating
+students" and "Migrating practicals"): every student keeps their login, with
+their roll number as username, and starts with no class; past practicals
+count as "All classes". Update the gateway first, then the Worker
+(`npx wrangler deploy`), then the front end. Students logged in at the time
+stay logged in. Then create the classes on the **Students** tab and assign
+students with **Edit**, or import a CSV with `username,password,class` and
+blank passwords to keep everyone's current password.
+
 **Changing the teacher password.** In the `worker` folder:
 
 ```sh
@@ -465,7 +491,7 @@ restart the gateway:
 | `MAX_ROWS` | 500 | Rows shown per result (the real row count is still reported) |
 | `DB_QUOTA_MB` | 20 | Storage per student; above it only reads and deletes are allowed |
 | `QUERIES_PER_MINUTE` | 60 | Requests per student per minute |
-| `MAX_STUDENTS` | 200 | Largest class the import accepts |
+| `MAX_STUDENTS` | 200 | Most students the console holds, across all classes |
 
 Each student MySQL account also has server-side limits: 3 simultaneous
 connections, 5,000 statements and 2,000 updates per hour.

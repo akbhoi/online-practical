@@ -23,6 +23,55 @@ export function normalizeRoll(roll) {
   return trimmed.toLowerCase();
 }
 
+// A login name: the same rule as roll numbers, which were the login names
+// before usernames existed (and still are for students imported then).
+export function normalizeUsername(value) {
+  if (typeof value !== 'string') {
+    throw new ValidationError('Username is required');
+  }
+  const trimmed = value.trim();
+  if (!ROLL_PATTERN.test(trimmed)) {
+    throw new ValidationError('Username must be 1 to 20 letters or digits');
+  }
+  return { username: trimmed.toLowerCase(), display: trimmed };
+}
+
+export const MAX_NAME_LENGTH = 100;
+// Letters of any script with their accents, then letters, spaces, dots,
+// apostrophes and hyphens: "R. K. D'Souza", "Anu-Priya", "अनुराग".
+const STUDENT_NAME_PATTERN = /^[\p{L}\p{M}][\p{L}\p{M} .'-]*$/u;
+const CONTROL_CHARACTERS = /\p{Cc}/u;
+
+// A student's full name. Spaces are tidied. Names a student types for
+// themselves are held to stricter rules than names the teacher sets.
+export function normalizeStudentName(value, { strict = false } = {}) {
+  if (typeof value !== 'string') throw new ValidationError('Name is required');
+  const name = value.trim().replace(/\s+/g, ' ');
+  if (name === '') throw new ValidationError('Name is required');
+  if (name.length > MAX_NAME_LENGTH) throw new ValidationError(`Name must be at most ${MAX_NAME_LENGTH} characters`);
+  if (CONTROL_CHARACTERS.test(name)) throw new ValidationError('Name has characters that are not allowed');
+  if (strict) {
+    if (name.length < 2) throw new ValidationError('Type your full name');
+    if (!STUDENT_NAME_PATTERN.test(name)) {
+      throw new ValidationError('Use only letters, spaces, dots, apostrophes and hyphens in your name');
+    }
+  }
+  return name;
+}
+
+export const MAX_CLASS_NAME_LENGTH = 50;
+
+export function normalizeClassName(value) {
+  if (typeof value !== 'string') throw new ValidationError('Class name is required');
+  const name = value.trim().replace(/\s+/g, ' ');
+  if (name === '') throw new ValidationError('Class name is required');
+  if (name.length > MAX_CLASS_NAME_LENGTH) {
+    throw new ValidationError(`Class name must be at most ${MAX_CLASS_NAME_LENGTH} characters`);
+  }
+  if (CONTROL_CHARACTERS.test(name)) throw new ValidationError('Class name has characters that are not allowed');
+  return name;
+}
+
 export function databaseName(studentId) {
   return `s_${studentId}`;
 }

@@ -73,33 +73,70 @@ function activityState(student, running) {
   return { label: running ? 'Working' : 'Took part', className: 'state-ok' };
 }
 
-export function createProgressPanel({ guarded, setStatus, practicalNames, powerWarning = () => null }) {
+export function createProgressPanel({ guarded, setStatus, practicalNames, classList = () => [], powerWarning = () => null }) {
   let sessions = [];
-  let runningSession = null;
+  // Practicals running now: one per class, or one for every student.
+  let runningSessions = [];
+  let classChosen = false; // the teacher picked a class for the next practical
   let selectedSessionId = null;
   let worksheets = [];
   let pollTimer = null;
-  let detailRoll = null;
+  let detailStudentId = null;
   let editing = null; // { id, title, questions: [...] } while the editor is open
 
   // ------------------------------------------------------------ sessions
 
-  function renderSessionControls() {
-    const running = runningSession;
-    $('session-running').hidden = !running;
-    $('session-start').hidden = Boolean(running);
-    if (running) {
-      $('session-running-title').textContent = running.title;
-      $('session-running-meta').textContent = `Started ${clock(running.startedAt)}${
-        running.worksheetTitle ? ` · Worksheet: ${running.worksheetTitle}` : ' · No worksheet'
-      }`;
+  function classLabel(session) {
+    return session.classId === null ? 'All classes' : (session.className ?? 'Deleted class');
+  }
+
+  function renderRunning() {
+    const list = $('session-running-list');
+    list.replaceChildren(
+      ...runningSessions.map((running) => {
+        const banner = el('div', 'running-banner');
+        const text = el('div');
+        text.append(
+          el('strong', '', `Running for ${classLabel(running)}: ${running.title}`),
+          el('div', 'muted small', `Started ${clock(running.startedAt)}${
+            running.worksheetTitle ? ` · Worksheet: ${running.worksheetTitle}` : ' · No worksheet'
+          }`),
+        );
+        const end = button('End practical', () => endSession(running, end), 'danger');
+        banner.append(text, end);
+        return banner;
+      }),
+    );
+  }
+
+  function renderClassSelect() {
+    const select = $('session-class');
+    const previous = select.value;
+    const busy = new Set(runningSessions.map((s) => s.classId));
+    select.replaceChildren(
+      ...classList().map((c) => option(c.id, `${c.name}${busy.has(c.id) ? ' (running)' : ''}`)),
+      option('', `All classes${busy.has(null) ? ' (running)' : ''}`),
+    );
+    if (classChosen && [...select.options].some((o) => o.value === previous)) {
+      select.value = previous;
+    } else {
+      // Until the teacher picks one, offer the first class with nothing running.
+      const free = classList().find((c) => !busy.has(c.id));
+      select.value = free ? String(free.id) : '';
     }
+  }
+
+  function renderSessionControls() {
+    renderRunning();
+    renderClassSelect();
+    // A practical for every student runs on its own.
+    $('session-start').hidden = runningSessions.some((s) => s.classId === null);
     const select = $('session-select');
     select.replaceChildren();
     if (sessions.length === 0) select.append(option('', 'No practicals yet'));
     for (const s of sessions) {
       const day = String(s.startedAt).slice(0, 10);
-      select.append(option(s.id, `${s.running ? '● ' : ''}${day} ${clock(s.startedAt)} · ${s.title}`));
+      select.append(option(s.id, `${s.running ? '● ' : ''}${day} ${clock(s.startedAt)} · ${classLabel(s)} · ${s.title}`));
     }
     if (selectedSessionId !== null) select.value = String(selectedSessionId);
     $('session-view').hidden = selectedSessionId === null;
@@ -117,9 +154,9 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
     const data = await guarded('session-status', () => api('/api/teacher/sessions'));
     if (!data) return;
     sessions = data.sessions;
-    runningSession = data.running;
+    runningSessions = Array.isArray(data.running) ? data.running : [data.running].filter(Boolean);
     if (selectedSessionId === null || !sessions.some((s) => s.id === selectedSessionId)) {
-      selectedSessionId = runningSession?.id ?? sessions[0]?.id ?? null;
+      selectedSessionId = runningSessions[0]?.id ?? sessions[0]?.id ?? null;
     }
     renderSessionControls();
     schedulePolling();
@@ -139,26 +176,35 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
       return;
     }
     const worksheetId = $('session-worksheet').value === '' ? null : Number($('session-worksheet').value);
+    const classId = $('session-class').value === '' ? null : Number($('session-class').value);
+    if (classId === null && classList().length > 0 &&
+        !window.confirm('Start this practical for ALL classes? Every student will see it.')) {
+      return;
+    }
     $('session-start-button').disabled = true;
     setStatus('session-status', 'Starting… the worksheet answers are being checked.');
     hideDetails('session-errors');
     const started = await guarded('session-status', () =>
-      api('/api/teacher/session/start', { method: 'POST', body: { title, worksheetId } }),
+      api('/api/teacher/session/start', { method: 'POST', body: { title, worksheetId, classId } }),
       'session-errors',
     );
     $('session-start-button').disabled = false;
     if (!started) return;
     $('session-title').value = '';
     selectedSessionId = started.id;
-    setStatus('session-status', 'Practical started. Students see the worksheet within a minute.', 'good');
+    setStatus('session-status', `Practical started for ${classLabel(started)}. Its students see the worksheet within a minute.`, 'good');
     await loadSessions();
   }
 
-  async function endSession() {
-    if (!window.confirm('End the practical? Students can no longer submit answers. Their work and history are kept.')) return;
-    $('session-end').disabled = true;
-    const done = await guarded('session-status', () => api('/api/teacher/session/end', { method: 'POST', body: {} }));
-    $('session-end').disabled = false;
+  async function endSession(running, endButton) {
+    if (!window.confirm(`End "${running.title}" for ${classLabel(running)}? Students can no longer submit answers. Their work and history are kept.`)) {
+      return;
+    }
+    endButton.disabled = true;
+    const done = await guarded('session-status', () =>
+      api('/api/teacher/session/end', { method: 'POST', body: { sessionId: running.id } }),
+    );
+    endButton.disabled = false;
     if (!done) return;
     setStatus('session-status', 'Practical ended. Download the CSV for your records.', 'good');
     await loadSessions();
@@ -205,7 +251,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
     $('session-recheck').hidden = data.questions.length === 0;
     const head = $('overview-head');
     const headRow = el('tr');
-    headRow.append(el('th', '', 'Roll'), el('th', '', 'Name'), el('th', '', 'Status'), el('th', 'num', 'Queries'),
+    headRow.append(el('th', '', 'Username'), el('th', '', 'Name'), el('th', '', 'Status'), el('th', 'num', 'Queries'),
       el('th', 'num', 'Errors'), el('th', '', 'Last'));
     for (const q of data.questions) {
       const th = el('th', 'q', `Q${q.number}`);
@@ -223,10 +269,11 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
       const state = activityState(s, running);
       if (state.label !== 'Not started') counts.started += 1;
       if (state.className === 'state-stuck') counts.stuck += 1;
-      const tr = el('tr', detailRoll === s.roll ? 'selected' : '');
+      const tr = el('tr', detailStudentId === s.studentId ? 'selected' : '');
+      tr.dataset.studentId = s.studentId;
       tr.tabIndex = 0;
       tr.title = 'Show answers and history';
-      const open = () => openDetail(s.roll);
+      const open = () => openDetail(s.studentId);
       tr.addEventListener('click', open);
       tr.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -242,7 +289,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
         last.textContent = '—';
       }
       tr.append(
-        el('td', '', s.roll),
+        el('td', '', s.username ?? s.roll),
         el('td', '', s.name ?? '—'),
         el('td', state.className, state.label),
         el('td', 'num', String(s.queries)),
@@ -310,13 +357,13 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
     if (!data || sessionId !== selectedSessionId) return;
     setStatus('overview-status', '');
     renderOverview(data);
-    if (detailRoll !== null) await loadDetail(detailRoll, { quiet: true });
+    if (detailStudentId !== null) await loadDetail(detailStudentId, { quiet: true });
   }
 
   function schedulePolling() {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = null;
-    if (runningSession && selectedSessionId === runningSession.id) {
+    if (runningSessions.some((s) => s.id === selectedSessionId)) {
       // Only while the page and the Practical session tab are on screen.
       pollTimer = setInterval(() => {
         if (document.visibilityState === 'visible' && !$('session-view').closest('[data-tab]')?.hidden) loadOverview();
@@ -326,22 +373,25 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
 
   // ------------------------------------------------------ student detail
 
-  async function openDetail(roll) {
-    detailRoll = roll;
-    for (const tr of $('overview-body').children) tr.classList.toggle('selected', tr.firstChild?.textContent === roll);
-    await loadDetail(roll);
+  async function openDetail(studentId) {
+    detailStudentId = studentId;
+    for (const tr of $('overview-body').children) tr.classList.toggle('selected', tr.dataset.studentId === studentId);
+    await loadDetail(studentId);
     $('detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
-  async function loadDetail(roll, { quiet = false } = {}) {
+  async function loadDetail(studentId, { quiet = false } = {}) {
     if (!quiet) setStatus('detail-status', 'Loading…');
     const data = await guarded('detail-status', () =>
-      api('/api/teacher/student-activity', { method: 'POST', body: { sessionId: selectedSessionId, roll } }),
+      api('/api/teacher/student-activity', { method: 'POST', body: { sessionId: selectedSessionId, studentId } }),
     );
-    if (!data || roll !== detailRoll) return;
+    if (!data || studentId !== detailStudentId) return;
     setStatus('detail-status', '');
     $('detail').hidden = false;
-    $('detail-title').textContent = data.name ? `${data.name} (Roll ${data.roll})` : `Roll ${data.roll}`;
+    const username = data.username ?? data.roll;
+    $('detail-title').textContent = [data.name ?? username, data.className, data.name ? username : null]
+      .filter(Boolean)
+      .join(' · ');
 
     const answers = $('detail-answers');
     answers.replaceChildren();
@@ -584,7 +634,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
     renderEditor();
     setStatus('worksheet-status', `Saved "${saved.title}".`, 'good');
     await loadWorksheets();
-    if (runningSession?.worksheetId === saved.id) await loadOverview();
+    if (runningSessions.some((s) => s.worksheetId === saved.id)) await loadOverview();
   }
 
   async function deleteWorksheet(w) {
@@ -637,20 +687,22 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
   // -------------------------------------------------------------- wiring
 
   $('session-start-button').addEventListener('click', startSession);
-  $('session-end').addEventListener('click', endSession);
+  $('session-class').addEventListener('change', () => {
+    classChosen = true;
+  });
   $('session-recheck').addEventListener('click', recheck);
   $('session-export').addEventListener('click', exportCsv);
   $('session-refresh').addEventListener('click', loadSessions);
   $('session-select').addEventListener('change', async () => {
     selectedSessionId = $('session-select').value === '' ? null : Number($('session-select').value);
-    detailRoll = null;
+    detailStudentId = null;
     $('detail').hidden = true;
     renderSessionControls();
     schedulePolling();
     await loadOverview();
   });
   $('detail-close').addEventListener('click', () => {
-    detailRoll = null;
+    detailStudentId = null;
     $('detail').hidden = true;
     for (const tr of $('overview-body').children) tr.classList.remove('selected');
   });
@@ -693,6 +745,10 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, powerW
     stop() {
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = null;
+    },
+    // The classes changed: refresh the class choice for a new practical.
+    classesChanged() {
+      renderClassSelect();
     },
     // The list of practical databases changed: refresh the editor's choices.
     practicalsChanged() {

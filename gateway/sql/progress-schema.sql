@@ -33,12 +33,18 @@ CREATE TABLE IF NOT EXISTS practical_sessions (
   session_id   INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   title        VARCHAR(200) NOT NULL,
   worksheet_id INT UNSIGNED NULL,
+  -- The class the practical is for; NULL means every student. No foreign
+  -- key: deleting a class later keeps its past practicals, under class_name.
+  class_id     INT UNSIGNED NULL,
+  class_name   VARCHAR(50)  NULL COMMENT 'Name of the class when the practical started',
   started_at   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   ended_at     TIMESTAMP    NULL,
-  -- 1 while the session runs, NULL after it ends: the unique key allows only
-  -- one running session at a time.
   running      TINYINT      AS (IF(ended_at IS NULL, 1, NULL)) STORED,
-  UNIQUE KEY one_running (running),
+  -- The class (0 for every student) while the session runs, NULL after it
+  -- ends: the unique key allows one running practical per class.
+  running_class INT UNSIGNED AS (IF(ended_at IS NULL, COALESCE(class_id, 0), NULL)) STORED,
+  KEY session_running (running),
+  UNIQUE KEY one_running_per_class (running_class),
   CONSTRAINT fk_session_worksheet FOREIGN KEY (worksheet_id)
     REFERENCES worksheets (worksheet_id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

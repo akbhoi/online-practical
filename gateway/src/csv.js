@@ -1,8 +1,7 @@
-import { normalizeRoll, ValidationError } from './identity.js';
+import { normalizeClassName, normalizeStudentName, normalizeUsername, ValidationError } from './identity.js';
 
 export const MIN_PASSWORD_LENGTH = 6;
-const MAX_PASSWORD_LENGTH = 128;
-const MAX_NAME_LENGTH = 100;
+export const MAX_PASSWORD_LENGTH = 128;
 
 // Minimal RFC 4180 parser: comma separated, fields may be wrapped in double
 // quotes, and "" inside quotes is a literal quote. Handles \n and \r\n.
@@ -56,21 +55,63 @@ export function parseCsv(text) {
   return rows.filter((r) => r.some((cell) => cell.trim() !== ''));
 }
 
-function looksLikeHeader(cells) {
-  const first = (cells[0] ?? '').trim().toLowerCase().replace(/[\s_.]/g, '');
-  return ['roll', 'rollno', 'rollnumber', 'rollnum'].includes(first);
+const HEADER_ALIASES = {
+  username: ['username', 'user', 'login', 'loginid', 'userid', 'roll', 'rollno', 'rollnumber', 'rollnum'],
+  password: ['password', 'pass', 'pwd'],
+  name: ['name', 'studentname', 'fullname'],
+  class: ['class', 'classname', 'section', 'classsection'],
+};
+
+function headerKey(cell) {
+  const key = (cell ?? '').trim().toLowerCase().replace(/[\s_.-]/g, '');
+  return Object.keys(HEADER_ALIASES).find((field) => HEADER_ALIASES[field].includes(key)) ?? null;
 }
 
-// Turns the teacher's CSV into validated student records. Columns are
-// roll number, password, and an optional name. A header row is detected and
-// skipped. Every problem in the file is reported at once, with line numbers,
-// so the teacher can fix the file in one go; nothing is imported unless the
-// whole file is valid.
+// A header names the username (or roll number) column, and its first cell
+// is a known column name, so a data row is never taken for one.
+function looksLikeHeader(cells) {
+  const keys = cells.map(headerKey);
+  return keys[0] !== null && keys.includes('username');
+}
+
+const POSITIONAL_COLUMNS = ['username', 'password', 'name', 'class'];
+
+// Which column holds which field. With a header row the columns can be in any
+// order; without one they are username (or roll number), password, name, class.
+function columnMap(rows) {
+  if (!looksLikeHeader(rows[0])) return { columns: POSITIONAL_COLUMNS, startIndex: 0 };
+  const columns = rows[0].map(headerKey);
+  const errors = [];
+  for (const field of new Set(columns.filter(Boolean))) {
+    if (columns.filter((c) => c === field).length > 1) errors.push(`Line 1: the header has more than one ${field} column`);
+  }
+  if (!columns.includes('password')) errors.push('Line 1: the header has no password column');
+  columns.forEach((field, index) => {
+    if (field === null && rows[0][index].trim() !== '') {
+      errors.push(`Line 1: unknown column "${rows[0][index].trim()}" (use username, password, name, class)`);
+    }
+  });
+  if (errors.length > 0) {
+    const error = new ValidationError('The CSV header has problems; nothing was imported');
+    error.details = errors;
+    throw error;
+  }
+  return { columns, startIndex: 1 };
+}
+
+// Turns the teacher's CSV into validated student records: username (or roll
+// number), password, and optional name and class. A header row is detected
+// and its column names decide the order. A blank password keeps an existing
+// student's password (whether the student exists is only known later, so
+// importStudents rejects a blank password for a new one). Every problem in
+// the file is reported at once, with line numbers, so the teacher can fix the
+// file in one go; nothing is imported unless the whole file is valid.
 export function parseStudentCsv(text, { maxStudents }) {
   const rows = parseCsv(text);
   if (rows.length === 0) throw new ValidationError('The CSV file is empty');
 
-  const startIndex = looksLikeHeader(rows[0]) ? 1 : 0;
+  const { columns, startIndex } = columnMap(rows);
+  const positional = startIndex === 0;
   const errors = [];
   const students = [];
   const seen = new Map();
@@ -78,32 +119,53 @@ export function parseStudentCsv(text, { maxStudents }) {
   for (let index = startIndex; index < rows.length; index += 1) {
     const line = index + 1;
     const cells = rows[index].map((c) => c.trim());
-    if (cells.length < 2 || cells.length > 3) {
-      errors.push(`Line ${line}: expected "roll,password" or "roll,password,name", found ${cells.length} column(s)`);
+    if (positional && (cells.length < 2 || cells.length > 4)) {
+      errors.push(`Line ${line}: expected "username,password", optionally followed by name and class; found ${cells.length} column(s)`);
       continue;
     }
-    const [rawRoll, password, name = ''] = cells;
-    let studentId;
+    if (!positional && cells.length > columns.length && cells.slice(columns.length).some((c) => c !== '')) {
+      errors.push(`Line ${line}: has more columns than the header`);
+      continue;
+    }
+    const value = (field) => {
+      const at = columns.indexOf(field);
+      return at === -1 ? '' : (cells[at] ?? '');
+    };
+    const rawUsername = value('username');
+    const password = value('password');
+    let login;
     try {
-      studentId = normalizeRoll(rawRoll);
+      login = normalizeUsername(rawUsername);
     } catch (error) {
-      errors.push(`Line ${line}: ${error.message} (got "${rawRoll}")`);
+      errors.push(`Line ${line}: ${error.message} (got "${rawUsername}")`);
       continue;
     }
-    if (seen.has(studentId)) {
-      errors.push(`Line ${line}: roll number ${rawRoll} already appears on line ${seen.get(studentId)}`);
+    if (seen.has(login.username)) {
+      errors.push(`Line ${line}: username ${rawUsername} already appears on line ${seen.get(login.username)}`);
       continue;
     }
-    seen.set(studentId, line);
-    if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
-      errors.push(`Line ${line}: password for ${rawRoll} must be ${MIN_PASSWORD_LENGTH} to ${MAX_PASSWORD_LENGTH} characters`);
+    seen.set(login.username, line);
+    if (password !== '' && (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH)) {
+      errors.push(`Line ${line}: password for ${rawUsername} must be ${MIN_PASSWORD_LENGTH} to ${MAX_PASSWORD_LENGTH} characters`);
       continue;
     }
-    if (name.length > MAX_NAME_LENGTH) {
-      errors.push(`Line ${line}: name for ${rawRoll} is longer than ${MAX_NAME_LENGTH} characters`);
+    let name = null;
+    let className = null;
+    try {
+      if (value('name') !== '') name = normalizeStudentName(value('name'));
+      if (value('class') !== '') className = normalizeClassName(value('class'));
+    } catch (error) {
+      errors.push(`Line ${line}: ${error.message} (for ${rawUsername})`);
       continue;
     }
-    students.push({ studentId, roll: rawRoll, password, name: name === '' ? null : name });
+    students.push({
+      line,
+      username: login.username,
+      display: login.display,
+      password: password === '' ? null : password,
+      name,
+      className,
+    });
   }
 
   if (students.length === 0 && errors.length === 0) {

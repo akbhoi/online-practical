@@ -184,7 +184,7 @@ describe('progress tracking', () => {
     const second = await call('/v1/teacher/session/start', { title: 'Again', worksheetId: worksheet.id });
     assert.equal(second.status, 409);
     const list = await ok('/v1/teacher/session/list', {});
-    assert.equal(list.running.id, session.id);
+    assert.deepEqual(list.running.map((r) => r.id), [session.id]);
   });
 
   it('shows students the questions but never the answer queries', async () => {
@@ -356,11 +356,11 @@ describe('progress tracking', () => {
     const { filename, csv } = await ok('/v1/teacher/session/export', { sessionId: session.id });
     assert.match(filename, /^\d{4}-\d{2}-\d{2}-xii-a-practical-3\.csv$/);
     const lines = csv.trimEnd().split('\r\n').map((line) => line.split(','));
-    assert.deepEqual(lines[0], ['Roll', 'Name', 'Queries run', 'Errors', 'First query at', 'Last query at', 'Q1', 'Q2', 'Q3', 'Correct', 'Out of']);
+    assert.deepEqual(lines[0], ['Username', 'Name', 'Class', 'Queries run', 'Errors', 'First query at', 'Last query at', 'Q1', 'Q2', 'Q3', 'Correct', 'Out of']);
     const a = lines.find((l) => l[0] === ROLL_A);
     const b = lines.find((l) => l[0] === ROLL_B);
-    assert.deepEqual([a[1], ...a.slice(6)], ['Asha', '1', '1', '0', '2', '3']);
-    assert.deepEqual([b[1], ...b.slice(6)], ['Bhavin', '1', '1', '0', '2', '3']);
+    assert.deepEqual([a[1], ...a.slice(7)], ['Asha', '1', '1', '0', '2', '3']);
+    assert.deepEqual([b[1], ...b.slice(7)], ['Bhavin', '1', '1', '0', '2', '3']);
   });
 
   it('ends the practical and stops accepting answers', async () => {
