@@ -77,6 +77,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
   let sessions = [];
   // Practicals running now: one per class, or one for every student.
   let runningSessions = [];
+  let classChosen = false; // the teacher picked a class for the next practical
   let selectedSessionId = null;
   let worksheets = [];
   let pollTimer = null;
@@ -116,7 +117,13 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
       ...classList().map((c) => option(c.id, `${c.name}${busy.has(c.id) ? ' (running)' : ''}`)),
       option('', `All classes${busy.has(null) ? ' (running)' : ''}`),
     );
-    if ([...select.options].some((o) => o.value === previous)) select.value = previous;
+    if (classChosen && [...select.options].some((o) => o.value === previous)) {
+      select.value = previous;
+    } else {
+      // Until the teacher picks one, offer the first class with nothing running.
+      const free = classList().find((c) => !busy.has(c.id));
+      select.value = free ? String(free.id) : '';
+    }
   }
 
   function renderSessionControls() {
@@ -680,6 +687,9 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
   // -------------------------------------------------------------- wiring
 
   $('session-start-button').addEventListener('click', startSession);
+  $('session-class').addEventListener('change', () => {
+    classChosen = true;
+  });
   $('session-recheck').addEventListener('click', recheck);
   $('session-export').addEventListener('click', exportCsv);
   $('session-refresh').addEventListener('click', loadSessions);
