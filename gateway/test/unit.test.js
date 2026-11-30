@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseRange, validatePolicy } from '../src/access-policy.js';
 import { parseCsv, parseStudentCsv } from '../src/csv.js';
-import { normalizeDatabaseChoice, normalizeRoll } from '../src/identity.js';
+import {
+  normalizeClassName,
+  normalizeDatabaseChoice,
+  normalizeRoll,
+  normalizeStudentName,
+  ValidationError,
+} from '../src/identity.js';
 import { hashPassword, verifyPassword } from '../src/passwords.js';
 import { RateLimiter } from '../src/rate-limit.js';
 import { sign, SignatureVerifier } from '../src/signing.js';
@@ -46,12 +52,35 @@ describe('student CSV', () => {
   it('parses quoted fields and CRLF', () => {
     assert.deepEqual(parseCsv('a,"b,""c"""\r\nd,e\r\n'), [['a', 'b,"c"'], ['d', 'e']]);
   });
-  it('skips a header and normalises roll numbers', () => {
+  it('skips a header and normalises usernames', () => {
     const rows = parseStudentCsv('Roll No,Password,Name\n1201,secret1,Asha\nA12,secret2\n', { maxStudents: 10 });
     assert.deepEqual(rows, [
-      { studentId: '1201', roll: '1201', password: 'secret1', name: 'Asha' },
-      { studentId: 'a12', roll: 'A12', password: 'secret2', name: null },
+      { line: 2, username: '1201', display: '1201', password: 'secret1', name: 'Asha', className: null },
+      { line: 3, username: 'a12', display: 'A12', password: 'secret2', name: null, className: null },
     ]);
+  });
+  it('reads columns in header order, with class and blank passwords', () => {
+    const rows = parseStudentCsv('Class,Name,Username,Password\nXII  A,Asha  Rao,12a01,\n,,12a02,secret2\n', {
+      maxStudents: 10,
+    });
+    assert.deepEqual(rows, [
+      { line: 2, username: '12a01', display: '12a01', password: null, name: 'Asha Rao', className: 'XII A' },
+      { line: 3, username: '12a02', display: '12a02', password: 'secret2', name: null, className: null },
+    ]);
+  });
+  it('takes the class as the fourth column without a header', () => {
+    const [row] = parseStudentCsv('7,secret7,Ravi,XI-B\n', { maxStudents: 10 });
+    assert.equal(row.className, 'XI-B');
+  });
+  it('rejects unknown and missing header columns', () => {
+    assert.throws(
+      () => parseStudentCsv('username,colour\n1,red\n', { maxStudents: 10 }),
+      (error) => {
+        assert.match(error.details.join('\n'), /no password column/);
+        assert.match(error.details.join('\n'), /unknown column "colour"/);
+        return true;
+      },
+    );
   });
   it('reports every problem with line numbers', () => {
     assert.throws(
@@ -59,8 +88,8 @@ describe('student CSV', () => {
       (error) => {
         assert.equal(error.details.length, 4);
         assert.match(error.details[0], /^Line 1: password/);
-        assert.match(error.details[1], /^Line 3: roll number 2 already appears on line 2/);
-        assert.match(error.details[2], /^Line 4: Roll number must be/);
+        assert.match(error.details[1], /^Line 3: username 2 already appears on line 2/);
+        assert.match(error.details[2], /^Line 4: Username must be/);
         assert.match(error.details[3], /^Line 5: expected/);
         return true;
       },
@@ -71,6 +100,25 @@ describe('student CSV', () => {
       () => parseStudentCsv('1,secret1\n2,secret2\n', { maxStudents: 1 }),
       (error) => /more than 1 students/.test(error.details.join('\n')),
     );
+  });
+});
+
+describe('student and class names', () => {
+  it('tidies spaces and accepts names in any script', () => {
+    assert.equal(normalizeStudentName('  Asha   Rao ', { strict: true }), 'Asha Rao');
+    assert.equal(normalizeStudentName("R. K. D'Souza-Pai", { strict: true }), "R. K. D'Souza-Pai");
+    assert.equal(normalizeStudentName('अनुराग शर्मा', { strict: true }), 'अनुराग शर्मा');
+  });
+  it('holds names students type to stricter rules', () => {
+    for (const bad of ['', ' ', 'A', '1234', 'Asha<script>', '-Asha', 'x'.repeat(101), 42]) {
+      assert.throws(() => normalizeStudentName(bad, { strict: true }), ValidationError, String(bad));
+    }
+    assert.equal(normalizeStudentName('Asha (monitor)'), 'Asha (monitor)');
+    assert.throws(() => normalizeStudentName('Asha\u0000'), ValidationError);
+  });
+  it('validates class names', () => {
+    assert.equal(normalizeClassName(' XII   A '), 'XII A');
+    for (const bad of ['', '  ', 'x'.repeat(51), null]) assert.throws(() => normalizeClassName(bad), ValidationError);
   });
 });
 

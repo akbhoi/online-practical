@@ -9,6 +9,7 @@ import { createWorksheet, looksLikeSelect, verdictLine } from './worksheet.js';
 const views = {
   loading: document.getElementById('loading-view'),
   login: document.getElementById('login-view'),
+  name: document.getElementById('name-view'),
   console: document.getElementById('console-view'),
 };
 const who = document.getElementById('who');
@@ -83,6 +84,19 @@ async function loadDatabases() {
   }
 }
 
+// A student with no name on file types it once before the console opens.
+function startSession(me) {
+  if (me.name) {
+    startConsole(me);
+    return;
+  }
+  show('name');
+  document.getElementById('name-error').hidden = true;
+  document.getElementById('full-name').value = '';
+  document.getElementById('name-confirm').checked = false;
+  document.getElementById('full-name').focus();
+}
+
 function showLogin(message) {
   worksheet.stop();
   editor = null;
@@ -95,7 +109,9 @@ function showLogin(message) {
 }
 
 function startConsole(me) {
-  whoRoll.textContent = me.name ? `${me.name} (Roll ${me.roll})` : `Roll ${me.roll}`;
+  const username = me.username ?? me.roll;
+  whoRoll.textContent = [me.name, me.className, username].filter(Boolean).join(' · ');
+  whoRoll.title = `Username ${username}`;
   databases = { own: [me.database], practical: [] };
   setDatabase(me.database);
   history = createHistory(me.roll);
@@ -192,9 +208,9 @@ loginForm.addEventListener('submit', async (event) => {
   const roll = document.getElementById('roll').value.trim();
   const password = document.getElementById('password').value;
   try {
-    const me = await api('/api/login', { method: 'POST', body: { roll, password } });
+    const me = await api('/api/login', { method: 'POST', body: { username: roll, password } });
     document.getElementById('password').value = '';
-    startConsole(me);
+    startSession(me);
   } catch (error) {
     loginError.textContent = error.message;
     loginError.hidden = false;
@@ -203,13 +219,42 @@ loginForm.addEventListener('submit', async (event) => {
   }
 });
 
-document.getElementById('logout').addEventListener('click', async () => {
+async function logOut() {
   try {
     await api('/api/logout', { method: 'POST', body: {} });
   } catch (error) {
     console.error('Logout request failed', error);
   }
   showLogin();
+}
+
+document.getElementById('logout').addEventListener('click', logOut);
+document.getElementById('name-logout').addEventListener('click', logOut);
+
+document.getElementById('name-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const nameError = document.getElementById('name-error');
+  const submit = document.getElementById('name-submit');
+  nameError.hidden = true;
+  submit.disabled = true;
+  try {
+    const name = document.getElementById('full-name').value;
+    startConsole(await api('/api/name', { method: 'POST', body: { name } }));
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      showLogin('Your session has ended. Please log in again.');
+      return;
+    }
+    // 409: the name was saved meanwhile (another tab); open the console.
+    if (error instanceof ApiError && error.status === 409) {
+      await init();
+      return;
+    }
+    nameError.textContent = error.message;
+    nameError.hidden = false;
+  } finally {
+    submit.disabled = false;
+  }
 });
 
 runButton.addEventListener('click', () => editor && runSql(editor.getText()));
@@ -231,7 +276,7 @@ for (const example of document.querySelectorAll('.example')) {
 
 async function init() {
   try {
-    startConsole(await api('/api/me'));
+    startSession(await api('/api/me'));
   } catch (error) {
     showLogin(error instanceof ApiError && error.status === 401 ? undefined : error.message);
   }

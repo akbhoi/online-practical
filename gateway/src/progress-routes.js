@@ -1,4 +1,4 @@
-import { normalizeRoll, ValidationError } from './identity.js';
+import { ValidationError } from './identity.js';
 import { positiveId } from './progress.js';
 
 function optionalId(value, field) {
@@ -6,29 +6,30 @@ function optionalId(value, field) {
 }
 
 // Gateway routes for progress tracking. requireStudent(body) checks the
-// network policy and that the student still exists, and returns the
-// student id; limitStudent(studentId) applies the per-student rate limit.
-export function progressRoutes({ progress, requireStudent, limitStudent }) {
+// network policy and that the student's login is still valid, and returns
+// their profile ({ studentId, classId, ... }); limitStudent(studentId)
+// applies the per-student rate limit; teacherStudentId(body) finds the
+// student a teacher request is about.
+export function progressRoutes({ progress, requireStudent, limitStudent, teacherStudentId }) {
   return {
     async 'student/worksheet'(body) {
-      const studentId = await requireStudent(body);
-      return progress.studentWorksheet(studentId);
+      return progress.studentWorksheet(await requireStudent(body));
     },
 
     async 'student/check'(body) {
-      const studentId = await requireStudent(body);
-      limitStudent(studentId);
+      const student = await requireStudent(body);
+      limitStudent(student.studentId);
       const questionId = positiveId(body.questionId, 'questionId');
       if (typeof body.sql !== 'string') throw new ValidationError('sql is required');
-      return progress.checkAnswer(studentId, questionId, body.sql);
+      return progress.checkAnswer(student, questionId, body.sql);
     },
 
     async 'student/submit'(body) {
-      const studentId = await requireStudent(body);
-      limitStudent(studentId);
+      const student = await requireStudent(body);
+      limitStudent(student.studentId);
       const questionId = positiveId(body.questionId, 'questionId');
       if (typeof body.sql !== 'string') throw new ValidationError('sql is required');
-      return progress.submitAnswer(studentId, questionId, body.sql);
+      return progress.submitAnswer(student, questionId, body.sql);
     },
 
     async 'teacher/worksheets'() {
@@ -49,15 +50,15 @@ export function progressRoutes({ progress, requireStudent, limitStudent }) {
     },
 
     async 'teacher/session/list'() {
-      return { running: await progress.runningSession(), sessions: await progress.listSessions() };
+      return { running: await progress.runningSessions(), sessions: await progress.listSessions() };
     },
 
     async 'teacher/session/start'(body) {
-      return progress.startSession({ title: body.title, worksheetId: body.worksheetId });
+      return progress.startSession({ title: body.title, worksheetId: body.worksheetId, classId: body.classId });
     },
 
-    async 'teacher/session/end'() {
-      return progress.endSession();
+    async 'teacher/session/end'(body) {
+      return progress.endSession(optionalId(body.sessionId, 'sessionId'));
     },
 
     async 'teacher/session/overview'(body) {
@@ -73,7 +74,7 @@ export function progressRoutes({ progress, requireStudent, limitStudent }) {
     },
 
     async 'teacher/student-activity'(body) {
-      return progress.studentDetail(optionalId(body.sessionId, 'sessionId'), normalizeRoll(body.roll));
+      return progress.studentDetail(optionalId(body.sessionId, 'sessionId'), await teacherStudentId(body));
     },
 
     async 'teacher/history/stats'() {

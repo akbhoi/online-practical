@@ -127,6 +127,34 @@ function clientIp(request: Request): string {
   return request.headers.get('cf-connecting-ip') ?? '';
 }
 
+// What the gateway needs to know who a student request is from: their key,
+// their credentials version (so a changed password ends the session) and
+// their IP for the network policy.
+function studentCaller(request: Request, session: StudentSession): Record<string, unknown> {
+  return { studentId: session.studentId, version: session.version ?? 0, ip: clientIp(request) };
+}
+
+/** A student's current details, as the gateway returns them. */
+interface StudentProfile {
+  studentId: string;
+  username: string;
+  name: string | null;
+  className: string | null;
+  database: string;
+  version: number;
+}
+
+// What the student page is told about the logged-in student.
+function profileForPage(profile: StudentProfile): Record<string, unknown> {
+  return {
+    roll: profile.username,
+    username: profile.username,
+    name: profile.name,
+    className: profile.className,
+    database: profile.database,
+  };
+}
+
 async function requireSession<R extends Role>(request: Request, env: Env, role: R) {
   const token = readCookie(request, COOKIE_NAMES[role]);
   const session = token ? await readSessionToken(env.SESSION_SECRET, token, role) : null;
@@ -272,7 +300,9 @@ const routes: Record<string, Handler> = {
         // A gateway that does not answer cannot be running a practical.
         if (!(error instanceof GatewayError)) throw error;
       }
-      if (running) {
+      // The gateway lists every running practical (one per class); older
+      // gateways return the one running practical or null.
+      if (Array.isArray(running) ? running.length > 0 : running) {
         throw new HttpError(409, 'A practical is running. End it first, or confirm to power off anyway.', 'practical_running');
       }
     }
@@ -286,25 +316,45 @@ const routes: Record<string, Handler> = {
 
   'POST /api/login': async (request, env) => {
     const body = await readJson(request);
-    const result = await callGateway<{ studentId: string; roll: string; name: string | null; database: string }>(
-      env,
-      '/v1/student/login',
-      { roll: body.roll, password: body.password, ip: clientIp(request) },
-    );
-    const session: StudentSession = { role: 'student', ...result, exp: expiry('student') };
-    const token = await createSessionToken(env.SESSION_SECRET, session);
-    return json(env, 200, { roll: result.roll, name: result.name, database: result.database }, {
-      'set-cookie': sessionCookie('student', token),
+    const result = await callGateway<StudentProfile>(env, '/v1/student/login', {
+      username: body.username ?? body.roll,
+      password: body.password,
+      ip: clientIp(request),
     });
+    const session: StudentSession = {
+      role: 'student',
+      studentId: result.studentId,
+      roll: result.username,
+      name: result.name,
+      database: result.database,
+      version: result.version,
+      exp: expiry('student'),
+    };
+    const token = await createSessionToken(env.SESSION_SECRET, session);
+    return json(env, 200, profileForPage(result), { 'set-cookie': sessionCookie('student', token) });
   },
 
   'POST /api/logout': async (_request, env) =>
     json(env, 200, { ok: true }, { 'set-cookie': clearedCookie('student') }),
 
+  // The gateway's answer is fresh, so a name or class the teacher changed
+  // shows after a reload.
   'GET /api/me': async (request, env) => {
     const session = await requireSession(request, env, 'student');
-    await callGateway(env, '/v1/student/session', { studentId: session.studentId, ip: clientIp(request) });
-    return json(env, 200, { roll: session.roll, name: session.name, database: session.database });
+    const profile = await callGateway<StudentProfile>(env, '/v1/student/session', studentCaller(request, session));
+    return json(env, 200, profileForPage(profile));
+  },
+
+  // The student's own name, typed once at their first login.
+  'POST /api/name': async (request, env) => {
+    const session = await requireSession(request, env, 'student');
+    const body = await readJson(request);
+    if (typeof body.name !== 'string') throw new HttpError(400, 'name is required');
+    const profile = await callGateway<StudentProfile>(env, '/v1/student/name', {
+      ...studentCaller(request, session),
+      name: body.name,
+    });
+    return json(env, 200, profileForPage(profile));
   },
 
   'POST /api/query': async (request, env) => {
@@ -312,10 +362,9 @@ const routes: Record<string, Handler> = {
     const body = await readJson(request);
     if (typeof body.sql !== 'string') throw new HttpError(400, 'sql is required');
     const result = await callGateway(env, '/v1/student/query', {
-      studentId: session.studentId,
+      ...studentCaller(request, session),
       sql: body.sql,
       database: databaseChoice(body),
-      ip: clientIp(request),
     });
     return json(env, 200, result);
   },
@@ -325,16 +374,13 @@ const routes: Record<string, Handler> = {
     return json(
       env,
       200,
-      await callGateway(env, '/v1/student/databases', { studentId: session.studentId, ip: clientIp(request) }),
+      await callGateway(env, '/v1/student/databases', studentCaller(request, session)),
     );
   },
 
   'GET /api/worksheet': async (request, env) => {
     const session = await requireSession(request, env, 'student');
-    return json(env, 200, await callGateway(env, '/v1/student/worksheet', {
-      studentId: session.studentId,
-      ip: clientIp(request),
-    }));
+    return json(env, 200, await callGateway(env, '/v1/student/worksheet', studentCaller(request, session)));
   },
 
   'POST /api/check': async (request, env) => {
@@ -342,10 +388,9 @@ const routes: Record<string, Handler> = {
     const body = await readJson(request);
     if (typeof body.sql !== 'string') throw new HttpError(400, 'sql is required');
     return json(env, 200, await callGateway(env, '/v1/student/check', {
-      studentId: session.studentId,
+      ...studentCaller(request, session),
       questionId: body.questionId,
       sql: body.sql,
-      ip: clientIp(request),
     }));
   },
   'POST /api/submit': async (request, env) => {
@@ -353,10 +398,9 @@ const routes: Record<string, Handler> = {
     const body = await readJson(request);
     if (typeof body.sql !== 'string') throw new HttpError(400, 'sql is required');
     return json(env, 200, await callGateway(env, '/v1/student/submit', {
-      studentId: session.studentId,
+      ...studentCaller(request, session),
       questionId: body.questionId,
       sql: body.sql,
-      ip: clientIp(request),
     }));
   },
 
@@ -386,18 +430,12 @@ const routes: Record<string, Handler> = {
     return json(env, 200, await callGateway(env, '/v1/teacher/import', { csv: body.csv }));
   },
 
-  'POST /api/teacher/reset': async (request, env) => {
-    await requireSession(request, env, 'teacher');
-    const body = await readJson(request);
-    const payload = body.all === true ? { all: true } : { roll: body.roll };
-    return json(env, 200, await callGateway(env, '/v1/teacher/reset', payload));
-  },
-
-  'POST /api/teacher/delete': async (request, env) => {
-    await requireSession(request, env, 'teacher');
-    const body = await readJson(request);
-    return json(env, 200, await callGateway(env, '/v1/teacher/delete', { roll: body.roll }));
-  },
+  'POST /api/teacher/reset': teacherRoute('/v1/teacher/reset', ['all', 'classId', 'studentId', 'roll']),
+  'POST /api/teacher/delete': teacherRoute('/v1/teacher/delete', ['studentId', 'roll']),
+  'POST /api/teacher/student/update': teacherRoute('/v1/teacher/student/update', ['studentId', 'changes']),
+  'GET /api/teacher/classes': teacherRoute('/v1/teacher/classes'),
+  'POST /api/teacher/class/save': teacherRoute('/v1/teacher/class/save', ['id', 'name']),
+  'POST /api/teacher/class/delete': teacherRoute('/v1/teacher/class/delete', ['id']),
 
   'POST /api/teacher/query': async (request, env) => {
     await requireSession(request, env, 'teacher');
@@ -427,12 +465,12 @@ const routes: Record<string, Handler> = {
   'POST /api/teacher/worksheet/save': teacherRoute('/v1/teacher/worksheet/save', ['id', 'worksheet']),
   'POST /api/teacher/worksheet/delete': teacherRoute('/v1/teacher/worksheet/delete', ['id']),
   'GET /api/teacher/sessions': teacherRoute('/v1/teacher/session/list'),
-  'POST /api/teacher/session/start': teacherRoute('/v1/teacher/session/start', ['title', 'worksheetId']),
-  'POST /api/teacher/session/end': teacherRoute('/v1/teacher/session/end'),
+  'POST /api/teacher/session/start': teacherRoute('/v1/teacher/session/start', ['title', 'worksheetId', 'classId']),
+  'POST /api/teacher/session/end': teacherRoute('/v1/teacher/session/end', ['sessionId']),
   'POST /api/teacher/session/overview': teacherRoute('/v1/teacher/session/overview', ['sessionId']),
   'POST /api/teacher/session/recheck': teacherRoute('/v1/teacher/session/recheck', ['sessionId']),
   'POST /api/teacher/session/export': teacherRoute('/v1/teacher/session/export', ['sessionId']),
-  'POST /api/teacher/student-activity': teacherRoute('/v1/teacher/student-activity', ['sessionId', 'roll']),
+  'POST /api/teacher/student-activity': teacherRoute('/v1/teacher/student-activity', ['sessionId', 'studentId', 'roll']),
   'GET /api/teacher/history/stats': teacherRoute('/v1/teacher/history/stats'),
   'POST /api/teacher/history/retention': teacherRoute('/v1/teacher/history/retention', ['days']),
   'POST /api/teacher/history/clear': teacherRoute('/v1/teacher/history/clear', ['confirm']),
@@ -470,8 +508,11 @@ export default {
           }
         }
         const headers: Record<string, string> = error.retryAfter ? { 'retry-after': error.retryAfter } : {};
-        // A gateway 401 for a logged-in student means their account was removed.
-        if (error.status === 401 && url.pathname === '/api/me') headers['set-cookie'] = clearedCookie('student');
+        // A gateway 401 for a logged-in student means their account was
+        // removed or their username or password changed: the cookie is spent.
+        if (error.status === 401 && !url.pathname.startsWith('/api/teacher/') && url.pathname !== '/api/login') {
+          headers['set-cookie'] = clearedCookie('student');
+        }
         return json(env, error.status, payload, headers);
       }
       if (error instanceof HttpError) {

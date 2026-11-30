@@ -4,14 +4,15 @@ import { createActivityRecorder } from './activity.js';
 import { createAdminPool, ensureAdminSchema } from './admin-db.js';
 import { AnswerRunner } from './answer-runner.js';
 import { parseStudentCsv } from './csv.js';
-import { databaseName, normalizeDatabaseChoice, normalizeRoll, ValidationError } from './identity.js';
+import { normalizeDatabaseChoice, normalizeRoll, normalizeUsername, ValidationError } from './identity.js';
+import { migrateAdminDatabase } from './migrations.js';
 import { dummyHash, verifyPassword } from './passwords.js';
 import { ProgressStore } from './progress.js';
 import { progressRoutes } from './progress-routes.js';
 import { QueryRunner } from './query-runner.js';
 import { RateLimiter, TooManyRequestsError } from './rate-limit.js';
 import { SIGNATURE_HEADER, SignatureVerifier, TIMESTAMP_HEADER } from './signing.js';
-import { StudentStore } from './students.js';
+import { classIdOrNull, StudentStore } from './students.js';
 
 const MAX_BODY_BYTES = 512 * 1024;
 const TEN_MINUTES = 10 * 60 * 1000;
@@ -52,6 +53,32 @@ function sendJson(res, status, payload, headers = {}) {
   res.end(body);
 }
 
+// The credentials version in a student's session. Sessions made before
+// versions existed carry none and count as version 0.
+function sessionVersion(body) {
+  if (body.version === undefined || body.version === null) return 0;
+  if (!Number.isSafeInteger(body.version) || body.version < 0) throw new ValidationError('version must be a whole number');
+  return body.version;
+}
+
+// What the Worker keeps in a student's session cookie and shows the page.
+function sessionPayload(profile) {
+  return {
+    studentId: profile.studentId,
+    // roll is kept for Workers deployed before usernames; it is the username.
+    roll: profile.username,
+    username: profile.username,
+    name: profile.name,
+    className: profile.className,
+    database: profile.database,
+    version: profile.credentialsVersion,
+  };
+}
+
+function optionalClassId(body) {
+  return 'classId' in body ? classIdOrNull(body.classId) : undefined;
+}
+
 function requireString(body, field) {
   const value = body[field];
   if (typeof value !== 'string') throw new ValidationError(`${field} is required`);
@@ -83,7 +110,14 @@ export async function createGateway(config, { logger = console } = {}) {
     answers: new AnswerRunner({ config, adminPool: pool }),
     logger,
   });
-  await progress.ensureSchema();
+  try {
+    await progress.ensureSchema();
+    await migrateAdminDatabase(pool, config.mysql.adminDatabase, { logger });
+  } catch (error) {
+    await runner.closeAll();
+    await pool.end();
+    throw error;
+  }
   progress.startPurgeSchedule();
   const verifier = new SignatureVerifier(config.sharedSecret);
   const activity = createActivityRecorder({ file: config.activityFile, logger });
@@ -105,13 +139,25 @@ export async function createGateway(config, { logger = console } = {}) {
     if (retry) throw new TooManyRequestsError(`Slow down: wait ${retry} second(s) before the next query.`, retry);
   }
 
+  // Checks the network policy, that the student still exists and that their
+  // username and password have not changed since they logged in. Returns
+  // their profile.
   async function requireStudent(body) {
     await assertNetworkAllowed(typeof body.ip === 'string' ? body.ip : '');
     const studentId = normalizeRoll(body.studentId);
-    if (!(await store.exists(studentId))) {
-      throw new HttpError(401, 'Your account no longer exists. Ask your teacher.');
+    const profile = await store.profile(studentId);
+    if (!profile) throw new HttpError(401, 'Your account no longer exists. Ask your teacher.');
+    if (profile.credentialsVersion !== sessionVersion(body)) {
+      throw new HttpError(401, 'Your teacher changed your username or password. Log in again.');
     }
-    return studentId;
+    return profile;
+  }
+
+  // The student a teacher request is about: by internal id, or by username
+  // from pages made before usernames could change.
+  async function teacherStudentId(body) {
+    if (body.studentId !== undefined) return normalizeRoll(body.studentId);
+    return store.idForUsername(normalizeUsername(body.roll).username);
   }
 
   const routes = {
@@ -119,59 +165,62 @@ export async function createGateway(config, { logger = console } = {}) {
       const ip = typeof body.ip === 'string' ? body.ip : '';
       await assertNetworkAllowed(ip);
       const password = requireString(body, 'password');
-      let studentId;
+      let username;
       try {
-        studentId = normalizeRoll(body.roll);
+        ({ username } = normalizeUsername(body.username ?? body.roll));
       } catch {
-        throw new HttpError(401, 'Wrong roll number or password');
+        throw new HttpError(401, 'Wrong username or password');
       }
-      const retry = loginFailuresByStudent.blocked(studentId) || loginFailuresByIp.blocked(ip);
+      const retry = loginFailuresByStudent.blocked(username) || loginFailuresByIp.blocked(ip);
       if (retry) {
         throw new TooManyRequestsError(`Too many wrong attempts. Try again in ${Math.ceil(retry / 60)} minute(s).`, retry);
       }
-      const student = await store.findForLogin(studentId);
+      const student = await store.findForLogin(username);
       const ok = await verifyPassword(password, student?.password_hash ?? (await dummyHash()));
       if (!student || !ok) {
-        loginFailuresByStudent.hit(studentId);
+        loginFailuresByStudent.hit(username);
         loginFailuresByIp.hit(ip);
-        throw new HttpError(401, 'Wrong roll number or password');
+        throw new HttpError(401, 'Wrong username or password');
       }
-      loginFailuresByStudent.reset(studentId);
-      await store.recordLogin(studentId);
-      return { studentId, roll: student.roll, name: student.name, database: databaseName(studentId) };
+      loginFailuresByStudent.reset(username);
+      await store.recordLogin(student.student_id);
+      return sessionPayload(await store.profile(student.student_id));
     },
 
     async 'student/query'(body) {
-      await assertNetworkAllowed(typeof body.ip === 'string' ? body.ip : '');
-      const studentId = normalizeRoll(body.studentId);
-      if (!(await store.exists(studentId))) {
-        throw new HttpError(401, 'Your account no longer exists. Ask your teacher.');
-      }
-      limitStudent(studentId);
+      const student = await requireStudent(body);
+      limitStudent(student.studentId);
       const sql = requireString(body, 'sql');
-      const response = await runner.run(studentId, sql, { database: normalizeDatabaseChoice(body.database) });
-      await progress.logRun({ studentId, sql, database: response.database, response });
+      const response = await runner.run(student.studentId, sql, { database: normalizeDatabaseChoice(body.database) });
+      await progress.logRun({ student, sql, database: response.database, response });
       return response;
     },
 
     async 'student/databases'(body) {
-      await assertNetworkAllowed(typeof body.ip === 'string' ? body.ip : '');
-      const studentId = normalizeRoll(body.studentId);
-      if (!(await store.exists(studentId))) throw new HttpError(401, 'Your account no longer exists.');
-      return store.databasesFor(studentId);
+      const student = await requireStudent(body);
+      return store.databasesFor(student.studentId);
     },
 
-    // Checks a saved login is still valid (page reload). Not 'student/check',
-    // which is the answer check in progress-routes.js.
+    // Checks a saved login is still valid (page reload) and returns the
+    // student's current name and class. Not 'student/check', which is the
+    // answer check in progress-routes.js.
     async 'student/session'(body) {
-      await assertNetworkAllowed(typeof body.ip === 'string' ? body.ip : '');
-      const studentId = normalizeRoll(body.studentId);
-      if (!(await store.exists(studentId))) throw new HttpError(401, 'Your account no longer exists.');
-      return { ok: true };
+      return sessionPayload(await requireStudent(body));
+    },
+
+    // The student's own name, asked once at their first login.
+    async 'student/name'(body) {
+      const student = await requireStudent(body);
+      await store.setOwnName(student.studentId, body.name);
+      return sessionPayload(await store.profile(student.studentId));
     },
 
     async 'teacher/students'() {
-      return { students: await store.list(), quotaBytes: config.limits.dbQuotaBytes };
+      return {
+        students: await store.list(),
+        ...(await store.listClasses()),
+        quotaBytes: config.limits.dbQuotaBytes,
+      };
     },
 
     async 'teacher/import'(body) {
@@ -179,14 +228,34 @@ export async function createGateway(config, { logger = console } = {}) {
       return store.importStudents(records);
     },
 
+    async 'teacher/student/update'(body) {
+      return { student: await store.updateStudent(await teacherStudentId(body), body.changes) };
+    },
+
     async 'teacher/reset'(body) {
-      if (body.all === true) return { reset: await store.resetAll() };
-      await store.reset(normalizeRoll(body.roll));
+      if (body.all === true) return { reset: await store.resetAll({ classId: optionalClassId(body) }) };
+      await store.reset(await teacherStudentId(body));
       return { reset: 1 };
     },
 
     async 'teacher/delete'(body) {
-      await store.remove(normalizeRoll(body.roll));
+      await store.remove(await teacherStudentId(body));
+      return { deleted: 1 };
+    },
+
+    async 'teacher/classes'() {
+      return store.listClasses();
+    },
+
+    async 'teacher/class/save'(body) {
+      const id = body.id === undefined || body.id === null ? null : classIdOrNull(body.id, 'id');
+      return { class: await store.saveClass(id, body.name) };
+    },
+
+    async 'teacher/class/delete'(body) {
+      const id = classIdOrNull(body.id ?? null, 'id');
+      if (id === null) throw new ValidationError('id is required');
+      await store.deleteClass(id);
       return { deleted: 1 };
     },
 
@@ -206,7 +275,7 @@ export async function createGateway(config, { logger = console } = {}) {
       return policy.set(body.policy);
     },
 
-    ...progressRoutes({ progress, requireStudent, limitStudent }),
+    ...progressRoutes({ progress, requireStudent, limitStudent, teacherStudentId }),
   };
 
   async function handle(req, res) {

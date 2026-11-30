@@ -24,15 +24,20 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
                                                    └─ MySQL 8 (Unix socket only, no TCP port)
 ```
 
-* **Students** log in with roll number and password. The gateway checks the
+* **Students** log in with the username and password the teacher gave them;
+  only the teacher can change either. The gateway checks the
   password (scrypt hash) and the Worker issues a signed, HttpOnly session
   cookie. The **teacher password** is a Worker secret checked by the Worker,
   so the teacher can log in and power the VM on while it is off.
-* **Each roll number has its own MySQL user (`stu_<roll>`) and database
-  (`s_<roll>`).** The gateway runs a student's SQL while connected as that
-  student's MySQL user, so MySQL itself enforces that nobody can read or
-  change another student's data. Students can also create extra databases
-  named `s_<roll>_<anything>`, so `CREATE DATABASE` lessons work.
+* **Each student has their own MySQL user (`stu_<id>`) and database
+  (`s_<id>`)**, where `<id>` is their username when the account was made; it
+  stays the same if the teacher later renames them. The gateway runs a
+  student's SQL while connected as that student's MySQL user, so MySQL itself
+  enforces that nobody can read or change another student's data. Students
+  can also create extra databases named `s_<id>_<anything>`, so
+  `CREATE DATABASE` lessons work.
+* **Classes.** Each student belongs to a class (or none), and a practical is
+  started for one class, so several classes can run practicals at once.
 * **Practical databases** (`prac_<name>`) are created by the teacher from an
   SQL box on the teacher page. Every student can read them but not change
   them (one wildcard `GRANT SELECT` per student, so databases the teacher adds

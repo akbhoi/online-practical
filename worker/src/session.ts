@@ -7,10 +7,18 @@ export type Role = 'student' | 'teacher';
 
 export interface StudentSession {
   role: 'student';
+  /** Permanent internal key; the username can change. */
   studentId: string;
+  /** Username at login (named roll before usernames could change). */
   roll: string;
   name: string | null;
   database: string;
+  /**
+   * The student's credentials version at login. The gateway refuses the
+   * session once the teacher changes their username or password. Absent in
+   * sessions made before versions existed, which count as 0.
+   */
+  version?: number;
   exp: number;
 }
 

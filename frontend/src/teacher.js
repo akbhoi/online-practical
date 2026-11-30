@@ -19,6 +19,15 @@ let running = false;
 // databases that exist.
 let currentDatabase = null;
 let practicalNames = [];
+// Classes and students as last loaded, the class filter of the Students list
+// ('' every class, 'none' students without a class, or a class id) and the
+// student open in the editor.
+let classes = [];
+let students = [];
+let classFilter = '';
+let editingStudent = null;
+// Storage above this many bytes is shown in red.
+let quotaBytes = Infinity;
 // The login form's Turnstile widget, rendered the first time the form shows.
 let humanCheck = null;
 let humanCheckLoading = false;
@@ -105,6 +114,7 @@ const progress = createProgressPanel({
   guarded,
   setStatus,
   practicalNames: () => practicalNames,
+  classList: () => classes,
   powerWarning: () => power.notReadyMessage(),
 });
 
@@ -139,37 +149,115 @@ function cell(text, className = '') {
   return td;
 }
 
-function renderStudents({ students, quotaBytes }) {
-  const body = $('students');
+function option(value, label) {
+  const node = document.createElement('option');
+  node.value = String(value);
+  node.textContent = label;
+  return node;
+}
+
+function actionButton(label, onClick, className = '') {
+  const node = document.createElement('button');
+  node.type = 'button';
+  node.textContent = label;
+  if (className) node.className = className;
+  node.addEventListener('click', onClick);
+  return node;
+}
+
+function showDetails(listId, details) {
+  const list = $(listId);
+  list.replaceChildren(
+    ...(details ?? []).map((detail) => {
+      const li = document.createElement('li');
+      li.textContent = detail;
+      return li;
+    }),
+  );
+  list.hidden = !details?.length;
+}
+
+function filteredStudents() {
+  if (classFilter === '') return students;
+  if (classFilter === 'none') return students.filter((s) => s.classId === null);
+  return students.filter((s) => s.classId === Number(classFilter));
+}
+
+function filterLabel() {
+  if (classFilter === '') return 'every class';
+  if (classFilter === 'none') return 'students with no class';
+  return classes.find((c) => c.id === Number(classFilter))?.name ?? 'this class';
+}
+
+function renderClassFilter(unassigned) {
+  const select = $('student-class-filter');
+  select.replaceChildren(option('', `All classes (${students.length})`));
+  for (const c of classes) select.append(option(c.id, `${c.name} (${c.students})`));
+  select.append(option('none', `No class (${unassigned})`));
+  if (![...select.options].some((o) => o.value === classFilter)) classFilter = '';
+  select.value = classFilter;
+}
+
+function renderClasses() {
+  const body = $('classes');
   body.replaceChildren();
-  $('student-count').textContent = `(${students.length})`;
-  $('tab-student-count').textContent = `(${students.length})`;
-  if (students.length === 0) {
+  $('class-count').textContent = `(${classes.length})`;
+  if (classes.length === 0) {
     const tr = document.createElement('tr');
-    const td = cell('No students yet. Import a CSV above.', 'muted');
-    td.colSpan = 7;
+    const td = cell('No classes yet. Add one above, or give a class column in the CSV.', 'muted');
+    td.colSpan = 3;
     tr.append(td);
     body.append(tr);
     return;
   }
-  for (const student of students) {
+  for (const c of classes) {
     const tr = document.createElement('tr');
+    const actions = document.createElement('td');
+    actions.className = 'actions';
+    actions.append(
+      actionButton('Show students', () => {
+        classFilter = String(c.id);
+        $('student-class-filter').value = classFilter;
+        renderStudentRows();
+      }),
+      actionButton('Rename', () => renameClass(c)),
+      actionButton('Delete', () => deleteClass(c), 'danger'),
+    );
+    if (c.students > 0) actions.lastChild.disabled = true;
+    actions.lastChild.title = c.students > 0 ? 'Move or delete its students first' : '';
+    tr.append(cell(c.name), cell(String(c.students)), actions);
+    body.append(tr);
+  }
+}
+
+function renderStudentRows() {
+  const body = $('students');
+  body.replaceChildren();
+  const shown = filteredStudents();
+  $('student-count').textContent = classFilter === '' ? `(${students.length})` : `(${shown.length} of ${students.length})`;
+  $('reset-all').textContent = classFilter === '' ? 'Reset all databases' : `Reset databases of ${filterLabel()}`;
+  $('reset-all').disabled = shown.length === 0;
+  if (shown.length === 0) {
+    const tr = document.createElement('tr');
+    const td = cell(students.length === 0 ? 'No students yet. Import a CSV above.' : 'No students in this class.', 'muted');
+    td.colSpan = 8;
+    tr.append(td);
+    body.append(tr);
+    return;
+  }
+  for (const student of shown) {
+    const tr = document.createElement('tr');
+    if (editingStudent?.studentId === student.studentId) tr.className = 'selected';
     const storage = cell(formatBytes(student.storageBytes), student.storageBytes > quotaBytes ? 'bad' : '');
     const actions = document.createElement('td');
     actions.className = 'actions';
-    const reset = document.createElement('button');
-    reset.type = 'button';
-    reset.textContent = 'Reset';
-    reset.addEventListener('click', () => resetStudent(student.roll, reset));
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'danger';
-    remove.textContent = 'Delete';
-    remove.addEventListener('click', () => deleteStudent(student.roll, remove));
-    actions.append(reset, remove);
+    const reset = actionButton('Reset', () => resetStudent(student, reset));
+    const remove = actionButton('Delete', () => deleteStudent(student, remove), 'danger');
+    actions.append(actionButton('Edit', () => openStudentEditor(student)), reset, remove);
     tr.append(
-      cell(student.roll),
-      cell(student.name ?? '—'),
+      cell(student.username),
+      cell(student.name ?? 'Asked at next login', student.name ? '' : 'muted'),
+      cell(student.className ?? '—', student.className ? '' : 'muted'),
       cell(student.database, 'mono'),
       storage,
       cell(formatTime(student.lastLoginAt)),
@@ -177,6 +265,22 @@ function renderStudents({ students, quotaBytes }) {
       actions,
     );
     body.append(tr);
+  }
+}
+
+function renderStudents(data) {
+  students = data.students;
+  classes = data.classes;
+  quotaBytes = data.quotaBytes;
+  $('tab-student-count').textContent = `(${students.length})`;
+  renderClasses();
+  renderClassFilter(data.unassigned);
+  renderStudentRows();
+  progress.classesChanged();
+  if (editingStudent) {
+    const fresh = students.find((s) => s.studentId === editingStudent.studentId);
+    if (fresh) fillStudentEditor(fresh);
+    else closeStudentEditor();
   }
 }
 
@@ -188,27 +292,131 @@ async function loadStudents() {
   setStatus('students-status', '');
 }
 
-async function resetStudent(roll, button) {
-  if (!window.confirm(`Reset the database of roll ${roll}? All their tables and extra databases are deleted.`)) return;
+async function addClass() {
+  const name = $('class-name').value.trim();
+  if (name === '') {
+    setStatus('classes-status', 'Type the class name first, for example XII A.', 'bad');
+    $('class-name').focus();
+    return;
+  }
+  $('class-add').disabled = true;
+  const saved = await guarded('classes-status', () => api('/api/teacher/class/save', { method: 'POST', body: { name } }));
+  $('class-add').disabled = false;
+  if (!saved) return;
+  $('class-name').value = '';
+  await loadStudents();
+  setStatus('classes-status', `Added ${saved.class.name}.`, 'good');
+}
+
+async function renameClass(c) {
+  const name = window.prompt(`New name for ${c.name}`, c.name);
+  if (name === null || name.trim() === '' || name.trim() === c.name) return;
+  const saved = await guarded('classes-status', () =>
+    api('/api/teacher/class/save', { method: 'POST', body: { id: c.id, name } }),
+  );
+  if (!saved) return;
+  await loadStudents();
+  setStatus('classes-status', `Renamed ${c.name} to ${saved.class.name}.`, 'good');
+}
+
+async function deleteClass(c) {
+  if (!window.confirm(`Delete the class ${c.name}? Its past practicals keep the name.`)) return;
+  const done = await guarded('classes-status', () => api('/api/teacher/class/delete', { method: 'POST', body: { id: c.id } }));
+  if (!done) return;
+  if (classFilter === String(c.id)) classFilter = '';
+  await loadStudents();
+  setStatus('classes-status', `Deleted ${c.name}.`, 'good');
+}
+
+function fillStudentEditor(student) {
+  editingStudent = student;
+  $('student-editor-title').textContent = `Edit ${student.name ?? student.username}`;
+  $('edit-username').value = student.username;
+  $('edit-name').value = student.name ?? '';
+  const select = $('edit-class');
+  select.replaceChildren(option('', 'No class'), ...classes.map((c) => option(c.id, c.name)));
+  select.value = student.classId === null ? '' : String(student.classId);
+}
+
+function openStudentEditor(student) {
+  fillStudentEditor(student);
+  $('edit-password').value = '';
+  setStatus('student-editor-status', '');
+  $('student-editor').hidden = false;
+  renderStudentRows();
+  $('student-editor').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  $('edit-username').focus();
+}
+
+function closeStudentEditor() {
+  editingStudent = null;
+  $('student-editor').hidden = true;
+  $('edit-password').value = '';
+  renderStudentRows();
+}
+
+// Sends only what the teacher changed.
+async function saveStudent() {
+  const student = editingStudent;
+  if (!student) return;
+  const changes = {};
+  const username = $('edit-username').value.trim();
+  if (username !== student.username) changes.username = username;
+  const name = $('edit-name').value.trim().replace(/\s+/g, ' ');
+  if (name !== (student.name ?? '')) changes.name = name === '' ? null : name;
+  const classId = $('edit-class').value === '' ? null : Number($('edit-class').value);
+  if (classId !== student.classId) changes.classId = classId;
+  const password = $('edit-password').value;
+  if (password !== '') changes.password = password;
+  if (Object.keys(changes).length === 0) {
+    setStatus('student-editor-status', 'Nothing changed.');
+    return;
+  }
+  if (changes.name === null && !window.confirm(`Clear the name of ${student.username}? They will be asked for it at their next login.`)) {
+    return;
+  }
+  $('student-save').disabled = true;
+  setStatus('student-editor-status', 'Saving…');
+  const saved = await guarded('student-editor-status', () =>
+    api('/api/teacher/student/update', { method: 'POST', body: { studentId: student.studentId, changes } }),
+  );
+  $('student-save').disabled = false;
+  if (!saved) return;
+  const loggedOut = changes.username !== undefined || changes.password !== undefined;
+  closeStudentEditor();
+  await loadStudents();
+  setStatus(
+    'students-status',
+    `Saved ${saved.student.username}.${loggedOut ? ' They have been logged out and must use the new login.' : ''}`,
+    'good',
+  );
+}
+
+async function resetStudent(student, button) {
+  if (!window.confirm(`Reset the database of ${student.username}? All their tables and extra databases are deleted.`)) return;
   button.disabled = true;
-  setStatus('students-status', `Resetting ${roll}…`);
-  const done = await guarded('students-status', () => api('/api/teacher/reset', { method: 'POST', body: { roll } }));
+  setStatus('students-status', `Resetting ${student.username}…`);
+  const done = await guarded('students-status', () =>
+    api('/api/teacher/reset', { method: 'POST', body: { studentId: student.studentId } }),
+  );
   button.disabled = false;
   if (done) {
-    setStatus('students-status', `Reset ${roll}.`, 'good');
     await loadStudents();
-    setStatus('students-status', `Reset ${roll}.`, 'good');
+    setStatus('students-status', `Reset ${student.username}.`, 'good');
   }
 }
 
-async function deleteStudent(roll, button) {
-  if (!window.confirm(`Delete roll ${roll}? Their login and all their databases are removed permanently.`)) return;
+async function deleteStudent(student, button) {
+  if (!window.confirm(`Delete ${student.username}? Their login, all their databases and their marks are removed permanently.`)) return;
   button.disabled = true;
-  const done = await guarded('students-status', () => api('/api/teacher/delete', { method: 'POST', body: { roll } }));
+  const done = await guarded('students-status', () =>
+    api('/api/teacher/delete', { method: 'POST', body: { studentId: student.studentId } }),
+  );
   button.disabled = false;
   if (done) {
+    if (editingStudent?.studentId === student.studentId) closeStudentEditor();
     await loadStudents();
-    setStatus('students-status', `Deleted ${roll}.`, 'good');
+    setStatus('students-status', `Deleted ${student.username}.`, 'good');
   }
 }
 
@@ -253,7 +461,8 @@ async function importCsv() {
   setStatus('import-status', 'Importing… this takes a few seconds per 10 students.');
   try {
     const result = await api('/api/teacher/import', { method: 'POST', body: { csv } });
-    setStatus('import-status', `Done: ${result.created} added, ${result.updated} updated.`, 'good');
+    const madeClasses = result.classesCreated ? `, ${result.classesCreated} new class(es)` : '';
+    setStatus('import-status', `Done: ${result.created} added, ${result.updated} updated${madeClasses}.`, 'good');
     $('csv-file').value = '';
     await loadStudents();
   } catch (error) {
@@ -262,17 +471,7 @@ async function importCsv() {
       return;
     }
     setStatus('import-status', error.message, 'bad');
-    if (error.details?.length) {
-      const list = $('import-errors');
-      list.replaceChildren(
-        ...error.details.map((detail) => {
-          const li = document.createElement('li');
-          li.textContent = detail;
-          return li;
-        }),
-      );
-      list.hidden = false;
-    }
+    showDetails('import-errors', error.details);
   } finally {
     $('import').disabled = false;
   }
@@ -451,17 +650,39 @@ $('database').addEventListener('change', () => {
   currentDatabase = $('database').value || null;
   $('prompt').textContent = `mysql [${currentDatabase ?? '(none)'}]>`;
 });
+// Resets the students the class filter shows.
 $('reset-all').addEventListener('click', async () => {
-  if (!window.confirm('Reset EVERY student database to empty? All student work is lost.')) return;
+  const count = filteredStudents().length;
+  const who = classFilter === '' ? `EVERY student (${count}) in every class` : `all ${count} of ${filterLabel()}`;
+  if (!window.confirm(`Reset the databases of ${who} to empty? Their work is lost.`)) return;
+  const body = { all: true };
+  if (classFilter === 'none') body.classId = null;
+  else if (classFilter !== '') body.classId = Number(classFilter);
   $('reset-all').disabled = true;
-  setStatus('students-status', 'Resetting all students… this can take a minute.');
-  const done = await guarded('students-status', () => api('/api/teacher/reset', { method: 'POST', body: { all: true } }));
+  setStatus('students-status', `Resetting ${count} students… this can take a minute.`);
+  const done = await guarded('students-status', () => api('/api/teacher/reset', { method: 'POST', body }));
   $('reset-all').disabled = false;
   if (done) {
     await loadStudents();
     setStatus('students-status', `Reset ${done.reset} students.`, 'good');
   }
 });
+$('student-class-filter').addEventListener('change', () => {
+  classFilter = $('student-class-filter').value;
+  renderStudentRows();
+});
+$('class-add').addEventListener('click', addClass);
+$('class-name').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    addClass();
+  }
+});
+$('student-editor').addEventListener('submit', (event) => {
+  event.preventDefault();
+  saveStudent();
+});
+$('student-cancel').addEventListener('click', closeStudentEditor);
 
 async function init() {
   try {

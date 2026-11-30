@@ -138,6 +138,7 @@ export class ProgressStore {
     const db = mysql.escapeId(config.mysql.adminDatabase);
     this.t = {
       students: `${db}.students`,
+      classes: `${db}.classes`,
       settings: `${db}.settings`,
       worksheets: `${db}.worksheets`,
       questions: `${db}.worksheet_questions`,
@@ -377,15 +378,15 @@ export class ProgressStore {
     // Answers already given during the running practical are checked again
     // against the edited answer queries.
     this.sessionCache = null;
-    const running = await this.runningSession();
-    if (running?.worksheetId === savedId) await this.recheckSession(running.id);
+    for (const running of await this.runningSessions()) {
+      if (running.worksheetId === savedId) await this.recheckSession(running.id);
+    }
     return this.getWorksheet(savedId);
   }
 
   async deleteWorksheet(worksheetId) {
-    const running = await this.runningSession();
-    if (running?.worksheetId === worksheetId) {
-      throw new ConflictError('This worksheet is in use by the practical that is running. End the practical first.');
+    if ((await this.runningSessions()).some((running) => running.worksheetId === worksheetId)) {
+      throw new ConflictError('This worksheet is in use by a practical that is running. End the practical first.');
     }
     const [result] = await this.pool.query(`DELETE FROM ${this.t.worksheets} WHERE worksheet_id = ?`, [worksheetId]);
     if (result.affectedRows === 0) throw new NotFoundError('That worksheet no longer exists');
@@ -399,28 +400,45 @@ export class ProgressStore {
       title: r.title,
       worksheetId: r.worksheet_id,
       worksheetTitle: r.worksheet_title ?? null,
+      // null: the practical is for every student.
+      classId: r.class_id,
+      className: r.class_name,
       startedAt: r.started_at,
       endedAt: r.ended_at,
       running: r.ended_at === null,
     };
   }
 
-  async runningSession() {
+  // Every practical running now: at most one per class, or one for every
+  // student (classId null) on its own.
+  async runningSessions() {
     if (this.sessionCache && Date.now() - this.sessionCachedAt < SESSION_CACHE_MS) return this.sessionCache.value;
     const [rows] = await this.pool.query(
-      `SELECT s.session_id, s.title, s.worksheet_id, s.started_at, s.ended_at, w.title AS worksheet_title
+      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at,
+              w.title AS worksheet_title
          FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
-        WHERE s.running = 1`,
+        WHERE s.running = 1 ORDER BY s.session_id`,
     );
-    const value = rows.length > 0 ? this.sessionRow(rows[0]) : null;
+    const value = rows.map((r) => this.sessionRow(r));
     this.sessionCache = { value };
     this.sessionCachedAt = Date.now();
     return value;
   }
 
+  // The practical a student of this class (null: no class) takes part in.
+  async runningSessionFor(classId) {
+    const running = await this.runningSessions();
+    return (
+      (classId !== null && running.find((s) => s.classId === classId)) ||
+      running.find((s) => s.classId === null) ||
+      null
+    );
+  }
+
   async getSession(sessionId) {
     const [rows] = await this.pool.query(
-      `SELECT s.session_id, s.title, s.worksheet_id, s.started_at, s.ended_at, w.title AS worksheet_title
+      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at,
+              w.title AS worksheet_title
          FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
          WHERE s.session_id = ?`,
       [sessionId],
@@ -431,7 +449,8 @@ export class ProgressStore {
 
   async listSessions() {
     const [rows] = await this.pool.query(
-      `SELECT s.session_id, s.title, s.worksheet_id, s.started_at, s.ended_at, w.title AS worksheet_title
+      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at,
+              w.title AS worksheet_title
          FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
          ORDER BY s.session_id DESC LIMIT 100`,
     );
@@ -440,29 +459,64 @@ export class ProgressStore {
 
   // Starts a practical. The worksheet's answer queries are run again first,
   // because the practical databases may have changed since it was saved.
-  async startSession({ title, worksheetId }) {
+  // A practical is for one class, or for every student (classId null). Each
+  // class can have one running practical; one for every student can only
+  // run on its own, since every student would take part in it.
+  async startSession({ title, worksheetId, classId }) {
     const sessionTitle = text(title, 'Practical title', MAX_TITLE);
+    let className = null;
+    let cid = null;
+    if (classId !== undefined && classId !== null) {
+      cid = positiveId(classId, 'classId');
+      const [rows] = await this.pool.query(`SELECT name FROM ${this.t.classes} WHERE class_id = ?`, [cid]);
+      if (rows.length === 0) throw new NotFoundError('That class no longer exists');
+      className = rows[0].name;
+    }
+    this.sessionCache = null;
+    const running = await this.runningSessions();
+    const everyone = running.find((s) => s.classId === null);
+    if (everyone) {
+      throw new ConflictError(`"${everyone.title}" is running for all classes. End it first.`);
+    }
+    if (cid === null && running.length > 0) {
+      throw new ConflictError('Practicals are running for some classes. End them before starting one for all classes.');
+    }
+    const sameClass = running.find((s) => s.classId === cid);
+    if (sameClass) throw new ConflictError(`"${sameClass.title}" is already running for ${className}. End it first.`);
     let wid = null;
     if (worksheetId !== undefined && worksheetId !== null) {
       wid = positiveId(worksheetId, 'worksheetId');
       await this.refreshReferences(wid);
     }
     try {
-      const [result] = await this.pool.query(`INSERT INTO ${this.t.sessions} (title, worksheet_id) VALUES (?, ?)`, [
-        sessionTitle,
-        wid,
-      ]);
+      const [result] = await this.pool.query(
+        `INSERT INTO ${this.t.sessions} (title, worksheet_id, class_id, class_name) VALUES (?, ?, ?, ?)`,
+        [sessionTitle, wid, cid, className],
+      );
       this.sessionCache = null;
       return this.getSession(result.insertId);
     } catch (error) {
-      if (error.errno === 1062) throw new ConflictError('A practical is already running. End it first.');
+      if (error.errno === 1062) throw new ConflictError('A practical is already running for this class. End it first.');
       if (error.errno === 1452) throw new NotFoundError('That worksheet no longer exists');
       throw error;
     }
   }
 
-  async endSession() {
-    const [result] = await this.pool.query(`UPDATE ${this.t.sessions} SET ended_at = NOW() WHERE running = 1`);
+  // Ends one running practical. Without a sessionId it ends the only one
+  // running, as pages made before classes expect.
+  async endSession(sessionId = null) {
+    let id = sessionId;
+    if (id === null) {
+      this.sessionCache = null;
+      const running = await this.runningSessions();
+      if (running.length === 0) return { ended: 0 };
+      if (running.length > 1) throw new ValidationError('Several practicals are running. Say which one to end.');
+      id = running[0].id;
+    }
+    const [result] = await this.pool.query(
+      `UPDATE ${this.t.sessions} SET ended_at = NOW() WHERE session_id = ? AND running = 1`,
+      [id],
+    );
     this.sessionCache = null;
     return { ended: result.affectedRows };
   }
@@ -521,12 +575,13 @@ export class ProgressStore {
 
   // Records one run from the console. Never throws: a failed history write
   // must not fail the student's query, so it is logged instead.
-  async logRun({ studentId, sql, database, response, questionId = null }) {
+  async logRun({ student, sql, database, response, questionId = null }) {
+    const { studentId } = student;
     try {
       const results = Array.isArray(response?.results) ? response.results : [];
       const error = results.find((r) => r.kind === 'error');
       const statements = new Set(results.map((r) => r.statement).filter(Boolean)).size || (error ? 1 : 0);
-      const session = await this.runningSession();
+      const session = await this.runningSessionFor(student.classId);
       await this.pool.query(
         `INSERT INTO ${this.t.log}
            (student_id, session_id, question_id, database_name, sql_text, statements, outcome, error_message)
@@ -593,8 +648,8 @@ export class ProgressStore {
     return { status: verdict.correct ? 'correct' : 'wrong', reason: verdict.reason, result };
   }
 
-  async runningWorksheet() {
-    const session = await this.runningSession();
+  async runningWorksheet(student) {
+    const session = await this.runningSessionFor(student.classId);
     if (!session || session.worksheetId === null) return { session, questions: [] };
     return { session, questions: await this.questions(session.worksheetId) };
   }
@@ -616,17 +671,17 @@ export class ProgressStore {
   // whether their latest answer is right (students learn from the feedback
   // straight away). Questions after the first one that is not yet correct
   // are locked and their text is not sent. Never the teacher's answer query.
-  async studentWorksheet(studentId) {
-    const { session, questions } = await this.runningWorksheet();
+  async studentWorksheet(student) {
+    const { session, questions } = await this.runningWorksheet(student);
     if (!session) return { practical: null, questions: [] };
     const [rows] = await this.pool.query(
       `SELECT question_id, submitted_at, status, sql_text FROM ${this.t.answers} WHERE session_id = ? AND student_id = ?`,
-      [session.id, studentId],
+      [session.id, student.studentId],
     );
     const submitted = new Map(rows.map((r) => [r.question_id, r]));
     const firstOpen = questions.find((q) => submitted.get(q.id)?.status !== 'correct')?.position ?? Infinity;
     return {
-      practical: { title: session.title },
+      practical: { title: session.title, className: session.className },
       questions: questions.map((q) => {
         const locked = q.position > firstOpen;
         return {
@@ -646,12 +701,12 @@ export class ProgressStore {
 
   // The question a student may answer now: on the running worksheet and not
   // locked behind an earlier question that is not yet correct.
-  async answerableQuestion(studentId, questionId, sql) {
-    const { session, questions } = await this.runningWorksheet();
-    if (!session) throw new ConflictError('No practical is running right now, so answers cannot be checked.');
+  async answerableQuestion(student, questionId, sql) {
+    const { session, questions } = await this.runningWorksheet(student);
+    if (!session) throw new ConflictError('No practical is running for your class right now, so answers cannot be checked.');
     const question = questions.find((q) => q.id === questionId);
     if (!question) throw new NotFoundError('That question is not on the current worksheet. Reload the page.');
-    const firstOpen = await this.firstOpenQuestion(session.id, studentId, questions);
+    const firstOpen = await this.firstOpenQuestion(session.id, student.studentId, questions);
     if (question.position > firstOpen) {
       throw new ConflictError(
         `Answer question ${firstOpen} correctly first. Questions open one at a time, in order.`,
@@ -700,17 +755,18 @@ export class ProgressStore {
   // Runs a student's query for a question and says whether it is right,
   // without saving it as their answer. The student presses Submit to save a
   // correct answer and move on. The run goes into their query history.
-  async checkAnswer(studentId, questionId, sql) {
-    const { question } = await this.answerableQuestion(studentId, questionId, sql);
-    const verdict = await this.check(studentId, question, sql);
+  async checkAnswer(student, questionId, sql) {
+    const { question } = await this.answerableQuestion(student, questionId, sql);
+    const verdict = await this.check(student.studentId, question, sql);
     const response = this.answerResponse(question, sql, verdict);
-    await this.logRun({ studentId, sql, database: question.database, response, questionId: question.id });
+    await this.logRun({ student, sql, database: question.database, response, questionId: question.id });
     return response;
   }
 
   // Checks and stores a student's answer.
-  async submitAnswer(studentId, questionId, sql) {
-    const { session, question } = await this.answerableQuestion(studentId, questionId, sql);
+  async submitAnswer(student, questionId, sql) {
+    const { studentId } = student;
+    const { session, question } = await this.answerableQuestion(student, questionId, sql);
     const verdict = await this.check(studentId, question, sql);
     await this.pool.query(
       `INSERT INTO ${this.t.answers} (session_id, question_id, student_id, sql_text, status, reason)
@@ -724,15 +780,27 @@ export class ProgressStore {
       kind: 'note',
       message: `Saved as your answer to question ${question.position}. You can submit again to replace it.`,
     });
-    await this.logRun({ studentId, sql, database: question.database, response, questionId: question.id });
+    await this.logRun({ student, sql, database: question.database, response, questionId: question.id });
     return response;
   }
 
   // -------------------------------------------------------- teacher overview
 
-  async students() {
+  // The students a practical is for: its class (or everyone), plus anyone
+  // who took part and has since moved to another class.
+  async students(session) {
+    const params = [];
+    let where = '';
+    if (session.classId !== null) {
+      where = `WHERE s.class_id = ? OR s.student_id IN (SELECT student_id FROM ${this.t.log} WHERE session_id = ?)
+                  OR s.student_id IN (SELECT student_id FROM ${this.t.answers} WHERE session_id = ?)`;
+      params.push(session.classId, session.id, session.id);
+    }
     const [rows] = await this.pool.query(
-      `SELECT student_id, roll, name FROM ${this.t.students} ORDER BY LENGTH(student_id), student_id`,
+      `SELECT s.student_id, s.roll, s.name, c.name AS class_name
+         FROM ${this.t.students} s LEFT JOIN ${this.t.classes} c ON c.class_id = s.class_id
+         ${where} ORDER BY LENGTH(s.username), s.username`,
+      params,
     );
     return rows;
   }
@@ -763,10 +831,13 @@ export class ProgressStore {
     );
 
     const byStudent = new Map();
-    for (const s of await this.students()) {
+    for (const s of await this.students(session)) {
       byStudent.set(s.student_id, {
+        studentId: s.student_id,
         roll: s.roll,
+        username: s.roll,
         name: s.name,
+        className: s.class_name,
         queries: 0,
         errors: 0,
         firstAt: null,
@@ -816,8 +887,12 @@ export class ProgressStore {
   }
 
   async studentDetail(sessionId, studentId) {
-    const [students] = await this.pool.query(`SELECT roll, name FROM ${this.t.students} WHERE student_id = ?`, [studentId]);
-    if (students.length === 0) throw new NotFoundError(`No student with roll number ${studentId}`);
+    const [students] = await this.pool.query(
+      `SELECT s.roll, s.name, c.name AS class_name
+         FROM ${this.t.students} s LEFT JOIN ${this.t.classes} c ON c.class_id = s.class_id WHERE s.student_id = ?`,
+      [studentId],
+    );
+    if (students.length === 0) throw new NotFoundError('That student no longer exists');
     let answers = [];
     if (sessionId !== null) {
       const [rows] = await this.pool.query(
@@ -837,8 +912,11 @@ export class ProgressStore {
       }));
     }
     return {
+      studentId,
       roll: students[0].roll,
+      username: students[0].roll,
       name: students[0].name,
+      className: students[0].class_name,
       answers,
       history: await this.history({ studentId, sessionId }),
     };
@@ -846,13 +924,13 @@ export class ProgressStore {
 
   async exportCsv(sessionId) {
     const { session, questions, students } = await this.overview(sessionId);
-    const header = ['Roll', 'Name', 'Queries run', 'Errors', 'First query at', 'Last query at'];
+    const header = ['Username', 'Name', 'Class', 'Queries run', 'Errors', 'First query at', 'Last query at'];
     for (const q of questions) header.push(`Q${q.number}`);
     if (questions.length > 0) header.push('Correct', 'Out of');
     const rows = [header];
     for (const s of students) {
       const seconds = (value) => (value ? String(value).slice(0, 19) : '');
-      const row = [s.roll, s.name ?? '', s.queries, s.errors, seconds(s.firstAt), seconds(s.lastAt)];
+      const row = [s.username, s.name ?? '', s.className ?? '', s.queries, s.errors, seconds(s.firstAt), seconds(s.lastAt)];
       for (const q of questions) {
         const answer = s.answers[q.id];
         row.push(answer ? (answer.status === 'correct' ? 1 : 0) : '');
@@ -861,7 +939,7 @@ export class ProgressStore {
       rows.push(row);
     }
     const day = String(session.startedAt).slice(0, 10);
-    const slug = session.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'practical';
+    const slug = [session.className, session.title].filter(Boolean).join(' ').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'practical';
     return { filename: `${day}-${slug}.csv`, csv: toCsv(rows) };
   }
 }

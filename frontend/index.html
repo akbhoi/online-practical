@@ -19,12 +19,31 @@
     <main id="login-view" class="center" hidden>
       <form id="login-form" class="card narrow" autocomplete="on">
         <h1>Student login</h1>
-        <label for="roll">Roll number</label>
+        <label for="roll">Username</label>
         <input id="roll" name="username" autocomplete="username" inputmode="text" required maxlength="20" />
         <label for="password">Password</label>
         <input id="password" name="password" type="password" autocomplete="current-password" required />
         <p class="form-error" id="login-error" role="alert" hidden></p>
         <button type="submit" class="primary" id="login-submit">Log in</button>
+      </form>
+    </main>
+
+    <main id="name-view" class="center" hidden>
+      <form id="name-form" class="card narrow">
+        <h1>What is your name?</h1>
+        <p class="muted small">
+          Type your full name as your teacher should see it. You can set it only once: if it is wrong later, your
+          teacher has to change it.
+        </p>
+        <label for="full-name">Full name</label>
+        <input id="full-name" name="name" autocomplete="name" required minlength="2" maxlength="100" />
+        <label class="switch-row">
+          <input type="checkbox" id="name-confirm" required />
+          <span>My name is spelled correctly</span>
+        </label>
+        <p class="form-error" id="name-error" role="alert" hidden></p>
+        <button type="submit" class="primary" id="name-submit">Save my name</button>
+        <button type="button" class="link" id="name-logout">Not you? Log out</button>
       </form>
     </main>
 

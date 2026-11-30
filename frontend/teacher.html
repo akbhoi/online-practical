@@ -45,23 +45,19 @@
           <h2>Practical session</h2>
           <button type="button" id="session-refresh">Refresh</button>
         </div>
+        <div id="session-running-list"></div>
         <div id="session-start">
           <p class="muted small">
-            Start a practical when the class begins. While it runs, students see the worksheet above their SQL box and
-            every query they run is recorded for this practical. Students see straight away whether each answer is right, but never your answer query.
+            Start a practical when the class begins. While it runs, the students of that class see the worksheet above
+            their SQL box and every query they run is recorded for this practical. Each class can have its own practical
+            running at the same time. Students see straight away whether each answer is right, but never your answer query.
           </p>
           <div class="row">
-            <input id="session-title" class="grow" maxlength="200" placeholder="Practical title, e.g. XII-A Practical 4: GROUP BY" aria-label="Practical title" />
+            <select id="session-class" aria-label="Class"></select>
+            <input id="session-title" class="grow" maxlength="200" placeholder="Practical title, e.g. Practical 4: GROUP BY" aria-label="Practical title" />
             <select id="session-worksheet" aria-label="Worksheet"></select>
             <button type="button" class="primary" id="session-start-button">Start practical</button>
           </div>
-        </div>
-        <div id="session-running" class="running-banner" hidden>
-          <div>
-            <strong>Running: <span id="session-running-title"></span></strong>
-            <div class="muted small" id="session-running-meta"></div>
-          </div>
-          <button type="button" class="danger" id="session-end">End practical</button>
         </div>
         <span class="status" id="session-status" role="status"></span>
         <ul class="error-list" id="session-errors" hidden></ul>
@@ -174,11 +170,35 @@
       </section>
 
       <section class="card" data-tab="students">
+        <div class="row spread">
+          <h2>Classes <span class="count" id="class-count"></span></h2>
+        </div>
+        <p class="muted small">
+          Put each student in a class, then start practicals for one class at a time. A class can be deleted once it
+          has no students.
+        </p>
+        <div class="row">
+          <input id="class-name" maxlength="50" placeholder="New class, e.g. XII A" aria-label="New class name" />
+          <button type="button" class="primary" id="class-add">Add class</button>
+          <span class="status" id="classes-status" role="status"></span>
+        </div>
+        <div class="table-scroll">
+          <table class="grid students">
+            <thead><tr><th>Class</th><th>Students</th><th></th></tr></thead>
+            <tbody id="classes"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card" data-tab="students">
         <h2>Add or update students</h2>
         <p class="muted small">
-          Upload a CSV with columns <code>roll,password,name</code> (name is optional; a header row is fine).
-          New students get their own empty database. Students already in the list keep their data and get the new
-          password.
+          Upload a CSV with columns <code>username,password,name,class</code>. Name and class are optional, and with a
+          header row the columns can be in any order (<code>roll</code> works as the username column). A class that
+          does not exist yet is created. New students get their own empty database. Students already in the list keep
+          their data: a password, name or class in the file replaces theirs, and a blank one leaves it unchanged.
+          Students without a name are asked for it when they first log in. Usernames must be unique across all
+          classes, for example <code>12a07</code> for roll 7 of XII A.
         </p>
         <div class="row">
           <input type="file" id="csv-file" accept=".csv,text/csv" />
@@ -192,16 +212,41 @@
         <div class="row spread">
           <h2>Students <span class="count" id="student-count"></span></h2>
           <div class="row">
+            <label for="student-class-filter" class="inline">Show</label>
+            <select id="student-class-filter"></select>
             <button type="button" id="refresh">Refresh</button>
             <button type="button" class="danger" id="reset-all">Reset all databases</button>
           </div>
         </div>
         <span class="status" id="students-status" role="status"></span>
+        <ul class="error-list" id="students-errors" hidden></ul>
+        <form id="student-editor" class="student-editor" hidden>
+          <h3 id="student-editor-title">Edit student</h3>
+          <p class="muted small">
+            Students cannot change their own username, password or name. Changing the username or password logs the
+            student out; their databases and marks stay.
+          </p>
+          <div class="editor-grid">
+            <label for="edit-username">Username</label>
+            <input id="edit-username" maxlength="20" required autocomplete="off" />
+            <label for="edit-name">Name</label>
+            <input id="edit-name" maxlength="100" autocomplete="off" placeholder="Blank: the student is asked at their next login" />
+            <label for="edit-class">Class</label>
+            <select id="edit-class"></select>
+            <label for="edit-password">New password</label>
+            <input id="edit-password" type="text" minlength="6" maxlength="128" autocomplete="off" placeholder="Leave blank to keep the current password" />
+          </div>
+          <div class="row">
+            <button type="submit" class="primary" id="student-save">Save</button>
+            <button type="button" id="student-cancel">Cancel</button>
+            <span class="status" id="student-editor-status" role="status"></span>
+          </div>
+        </form>
         <div class="table-scroll">
           <table class="grid students">
             <thead>
               <tr>
-                <th>Roll</th><th>Name</th><th>Database</th><th>Storage</th><th>Last login</th><th>Last reset</th><th></th>
+                <th>Username</th><th>Name</th><th>Class</th><th>Database</th><th>Storage</th><th>Last login</th><th>Last reset</th><th></th>
               </tr>
             </thead>
             <tbody id="students"></tbody>

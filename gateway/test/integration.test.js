@@ -117,7 +117,7 @@ describe('gateway', () => {
       csv: `Roll No,Password,Name\n${ROLL_A},alpha-pass,Asha Rao\n${ROLL_B},bravo-pass,"Bala, K"\n`,
     });
     assert.equal(status, 200, JSON.stringify(body));
-    assert.deepEqual(body, { created: 2, updated: 0 });
+    assert.deepEqual(body, { created: 2, updated: 0, classesCreated: 0 });
     const list = await call('/v1/teacher/students', {});
     const a = list.body.students.find((s) => s.roll === ROLL_A);
     assert.equal(a.name, 'Asha Rao');
@@ -254,7 +254,9 @@ describe('gateway', () => {
   it('confirms a saved student login on page reload', async () => {
     const ok = await call('/v1/student/session', { studentId: ROLL_A, ip: '198.51.100.10' });
     assert.equal(ok.status, 200);
-    assert.deepEqual(ok.body, { ok: true });
+    assert.equal(ok.body.studentId, ROLL_A);
+    assert.equal(ok.body.name, 'Asha Rao');
+    assert.equal(ok.body.version, 0);
     const gone = await call('/v1/student/session', { studentId: '777', ip: '198.51.100.10' });
     assert.equal(gone.status, 401);
   });
@@ -489,11 +491,21 @@ describe('gateway', () => {
   it('re-importing updates passwords without touching data', async () => {
     await query(ROLL_A, 'CREATE TABLE keepme (a INT)');
     const { body } = await call('/v1/teacher/import', { csv: `${ROLL_A},new-alpha-pass,Asha R` });
-    assert.deepEqual(body, { created: 0, updated: 1 });
+    assert.deepEqual(body, { created: 0, updated: 1, classesCreated: 0 });
     assert.equal((await call('/v1/student/login', { roll: ROLL_A, password: 'alpha-pass', ip: '1.1.1.1' })).status, 401);
-    assert.equal((await call('/v1/student/login', { roll: ROLL_A, password: 'new-alpha-pass', ip: '1.1.1.1' })).status, 200);
-    const { results } = await query(ROLL_A, "SHOW TABLES LIKE 'keepme'");
-    assert.equal(results[0].rows.length, 1);
+    const login = await call('/v1/student/login', { roll: ROLL_A, password: 'new-alpha-pass', ip: '1.1.1.1' });
+    assert.equal(login.status, 200);
+    // The new password ends sessions made with the old one.
+    assert.equal(login.body.version, 1);
+    const stale = await call('/v1/student/query', { studentId: ROLL_A, sql: 'SELECT 1', ip: '1.1.1.1' });
+    assert.equal(stale.status, 401);
+    const fresh = await call('/v1/student/query', {
+      studentId: ROLL_A,
+      sql: "SHOW TABLES LIKE 'keepme'",
+      ip: '1.1.1.1',
+      version: login.body.version,
+    });
+    assert.equal(fresh.body.results[0].rows.length, 1);
   });
 
   it('deletes a student, their databases and their MySQL user', async () => {

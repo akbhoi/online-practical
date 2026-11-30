@@ -396,6 +396,14 @@ button.icon { padding: 3px 9px; line-height: 1.2; }
 .students td.actions { white-space: nowrap; }
 .students td.actions button + button { margin-left: 6px; }
 .students td.actions button { padding: 4px 12px; font-size: 13px; }
+.students tr.selected td { background: var(--surface-2); }
+
+/* Student editor (teacher panel) */
+.student-editor { margin: 12px 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.student-editor h3 { margin: 0; font-size: 17px; }
+.editor-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 12px; align-items: center; margin: 10px 0; }
+.editor-grid label { margin: 0; }
+@media (max-width: 560px) { .editor-grid { grid-template-columns: 1fr; } }
 
 /* Practical sessions, worksheets and history (teacher panel) */
 .grow { flex: 1 1 280px; width: auto; }
@@ -410,7 +418,7 @@ label.inline { display: inline; margin: 0; font-weight: 600; font-size: 14px; }
   border: 1px solid var(--success-strong);
   background: var(--success-soft);
   border-radius: var(--radius-sm);
-  margin-top: 8px;
+  margin: 8px 0;
 }
 .running-banner strong { color: var(--success); display: inline-flex; align-items: center; gap: 8px; }
 .running-banner strong::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--success-strong); box-shadow: 0 0 0 4px rgb(22 163 74 / 0.2); animation: pulse 1.6s ease-in-out infinite; }
