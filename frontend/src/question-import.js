@@ -193,6 +193,7 @@ export function createQuestionImport({ practicalNames, questionCount, onImport }
   async function load(file) {
     loaded = null;
     box.hidden = true;
+    box.replaceChildren();
     setStatus(`Reading ${file.name}…`);
     try {
       const read = await readQuestionFile(file);

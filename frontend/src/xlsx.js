@@ -111,7 +111,10 @@ export function readXlsx(bytes, { preferredName } = {}) {
   if (!relsXml) throw new XlsxError('The Excel file is damaged (its sheet list is missing)');
   const rel = byName(parseXml(relsXml, 'workbook.xml.rels'), 'Relationship').find((r) => r.getAttribute('Id') === sheet.rid);
   if (!rel) throw new XlsxError(`The Excel file is damaged (sheet "${sheet.name}" is missing)`);
-  const sheetXml = read(resolveTarget(rel.getAttribute('Target') ?? ''));
+  // Targets are relative to xl/, but some writers give the path from the
+  // package root (xl/worksheets/...) without a leading slash; accept both.
+  const target = rel.getAttribute('Target') ?? '';
+  const sheetXml = read(resolveTarget(target)) ?? read(target.replace(/^\/+/, ''));
   if (!sheetXml) throw new XlsxError(`The Excel file is damaged (sheet "${sheet.name}" is missing)`);
 
   const sharedXml = read('xl/sharedStrings.xml');
