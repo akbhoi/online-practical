@@ -404,6 +404,15 @@ const routes: Record<string, Handler> = {
     }));
   },
 
+  'POST /api/workspace/reset': async (request, env) => {
+    const session = await requireSession(request, env, 'student');
+    const body = await readJson(request);
+    return json(env, 200, await callGateway(env, '/v1/student/workspace/reset', {
+      ...studentCaller(request, session),
+      questionId: body.questionId,
+    }));
+  },
+
   'POST /api/teacher/login': async (request, env) => {
     const body = await readJson(request);
     await checkTeacherPassword(request, env, body);

@@ -69,3 +69,9 @@ export function studentMysqlPassword(key, studentId) {
 export function teacherMysqlPassword(key) {
   return createHmac('sha256', key).update('mysql-teacher').digest('base64url');
 }
+
+// Password of the MySQL account that runs worksheet answer statements that
+// change tables (DDL/DML), derived the same way with its own label.
+export function referenceMysqlPassword(key) {
+  return createHmac('sha256', key).update('mysql-reference').digest('base64url');
+}

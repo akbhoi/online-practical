@@ -5,6 +5,11 @@
 // Run. Submitting saves the answer, turns the tile green and moves on to the
 // next question. Questions open in order: each one after the previous one
 // is correct.
+//
+// A question that changes tables (CREATE, ALTER, INSERT, UPDATE, DELETE) is
+// done in the student's own workspace database, a copy of the database the
+// question starts from. Every run there checks the tables, and Reset puts
+// the workspace back to how it was at the start of the question.
 
 import { api, ApiError } from './api.js';
 import { renderFailure } from './render.js';
@@ -52,6 +57,7 @@ export function createWorksheet({
   setSql,
   focusEditor,
   onQuestionDatabase,
+  onWorkspaceReset,
   onSessionEnded,
 }) {
   let timer = null;
@@ -78,7 +84,11 @@ export function createWorksheet({
     submitButton.hidden = !ready;
     if (ready) {
       submitButton.textContent =
-        question.status === 'correct' ? `✓ Submit again` : `✓ Submit answer ${question.number}`;
+        question.status === 'correct'
+          ? `✓ Submit again`
+          : question.kind === 'change'
+            ? `✓ Submit tables for ${question.number}`
+            : `✓ Submit answer ${question.number}`;
     }
   }
 
@@ -135,11 +145,15 @@ export function createWorksheet({
     }
     card.hidden = false;
     card.classList.toggle('done', question.status === 'correct');
+    const change = question.kind === 'change';
     const top = el('div', 'question-top');
     top.append(el('span', 'question-number', `Question ${question.number} of ${data.questions.length}`));
+    if (change) top.append(el('span', 'badge badge-change', 'Change tables'));
     const chip = el('button', 'db-chip', question.database);
     chip.type = 'button';
-    chip.title = `This question runs in ${question.database}. Click to use it.`;
+    chip.title = change
+      ? `Your own copy of ${question.startsFrom ?? 'an empty database'} for this question. Click to use it.`
+      : `This question runs in ${question.database}. Click to use it.`;
     chip.addEventListener('click', () => {
       onQuestionDatabase(question.database);
       focusEditor();
@@ -162,10 +176,50 @@ export function createWorksheet({
       } else if (data.questions.every((q) => q.status === 'correct')) {
         card.append(el('p', 'all-done', '🎉 You have finished every question in this practical.'));
       }
+    } else if (change) {
+      const start = question.startsFrom ? `a copy of ${question.startsFrom}` : 'an empty database';
+      card.append(
+        el(
+          'p',
+          'question-help muted small',
+          `Work in your own workspace, ${question.database} (${start}). Run your statements; your tables are checked after every run. When they are right, press Submit to save them and go on.`,
+        ),
+      );
+      if (question.workspaceProblem) card.append(el('p', 'verdict verdict-wrong', question.workspaceProblem));
+      const resetButton = el('button', 'ghost', '↺ Reset tables to the start of this question');
+      resetButton.type = 'button';
+      resetButton.addEventListener('click', () => resetWorkspace(question, resetButton));
+      card.append(resetButton);
     } else {
       card.append(
         el('p', 'question-help muted small', 'Write your query below and press Run. When the result is right, press Submit to save it and go on.'),
       );
+    }
+  }
+
+  async function resetWorkspace(question, button) {
+    if (!window.confirm(`Undo every change you made to the tables for question ${question.number}?`)) return;
+    button.disabled = true;
+    try {
+      const result = await api('/api/workspace/reset', { method: 'POST', body: { questionId: question.id } });
+      const block = el('article', 'run submitted');
+      block.append(el('p', 'note', `Your tables are back to how they were at the start of question ${question.number}.`));
+      output.prepend(block);
+      checked = null;
+      onWorkspaceReset(result.database);
+      await refresh();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        stop();
+        onSessionEnded();
+        return;
+      }
+      output.prepend(renderFailure('', error.message));
+      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) await refresh();
+    } finally {
+      button.disabled = false;
+      updateSubmit();
+      focusEditor();
     }
   }
 
@@ -232,10 +286,14 @@ export function createWorksheet({
     }
   }
 
-  // The open question a run should be checked against, or null.
+  // The open question a run should be checked against, or null. A question
+  // that changes tables is finished once it is correct: later questions
+  // carry on in the same workspace.
   function activeQuestion() {
     const question = selected();
-    return question && !question.locked ? question : null;
+    if (!question || question.locked) return null;
+    if (question.kind === 'change' && question.status === 'correct') return null;
+    return question;
   }
 
   // Called by the console after a checked run of the selected question.

@@ -338,7 +338,8 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     list.replaceChildren(
       ...data.questions.map((q) => {
         const li = el('li');
-        li.append(el('span', '', q.prompt), el('span', 'question-db', ` in ${q.database}`));
+        const where = q.kind === 'change' ? ` · changes tables, starting from ${q.database ?? 'an empty database'}` : ` in ${q.database}`;
+        li.append(el('span', '', q.prompt), el('span', 'question-db', where));
         return li;
       }),
     );
@@ -476,7 +477,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
 
   function blankQuestion() {
     const names = practicalNames();
-    return { id: null, prompt: '', database: names[0] ?? '', referenceSql: '', orderMatters: false };
+    return { id: null, kind: 'select', prompt: '', database: names[0] ?? '', referenceSql: '', orderMatters: false };
   }
 
   function renderEditor() {
@@ -517,17 +518,34 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
       });
       prompt.classList.add('prose');
 
+      const change = q.kind === 'change';
+      const kindId = `ws-kind-${index}`;
+      const kind = el('select');
+      kind.id = kindId;
+      kind.append(
+        option('select', 'Students answer with one SELECT query'),
+        option('change', 'Students change tables (CREATE, ALTER, INSERT, UPDATE, DELETE)'),
+      );
+      kind.value = change ? 'change' : 'select';
+      kind.addEventListener('change', () => {
+        q.kind = kind.value;
+        if (q.kind === 'select' && !q.database && names.length > 0) q.database = names[0];
+        renderEditor();
+      });
+
       const dbId = `ws-db-${index}`;
       const db = el('select');
       db.id = dbId;
       // A question added before any practical database existed gets the
-      // first one as soon as there is one.
-      if (!q.database && names.length > 0) q.database = names[0];
+      // first one as soon as there is one. A question that changes tables
+      // may start from an empty database instead.
+      if (!q.database && names.length > 0 && !change) q.database = names[0];
       const choices = new Set(names);
       if (q.database) choices.add(q.database);
-      if (choices.size === 0) db.append(option('', 'Create a practical database first'));
+      if (change) db.append(option('', '(empty database: students start with no tables)'));
+      else if (choices.size === 0) db.append(option('', 'Create a practical database first'));
       for (const name of choices) db.append(option(name, name));
-      db.value = q.database;
+      db.value = q.database ?? '';
       db.addEventListener('change', () => {
         q.database = db.value;
       });
@@ -538,7 +556,10 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
       sql.rows = 3;
       sql.spellcheck = false;
       sql.value = q.referenceSql;
-      sql.placeholder = 'SELECT ENAME FROM EMP WHERE SAL > 50000;';
+      sql.rows = change ? 4 : 3;
+      sql.placeholder = change
+        ? 'ALTER TABLE EMP ADD BONUS DECIMAL(8,2);\nUPDATE EMP SET BONUS = 5000 WHERE DEPTNO = 10;'
+        : 'SELECT ENAME FROM EMP WHERE SAL > 50000;';
       sql.addEventListener('input', () => {
         q.referenceSql = sql.value;
       });
@@ -554,13 +575,35 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
 
       const promptLabel = el('label', '', 'Question shown to students');
       promptLabel.htmlFor = promptId;
-      const dbLabel = el('label', '', 'Database');
+      const kindLabel = el('label', '', 'Type');
+      kindLabel.htmlFor = kindId;
+      const dbLabel = el('label', '', change ? 'Students start from' : 'Database');
       dbLabel.htmlFor = dbId;
-      const sqlLabel = el('label', '', 'Your answer query (students see only the question)');
+      const sqlLabel = el(
+        'label',
+        '',
+        change
+          ? 'Your answer statements (students see only the question)'
+          : 'Your answer query (students see only the question)',
+      );
       sqlLabel.htmlFor = sqlId;
-      item.append(head, promptLabel, prompt, dbLabel, db, sqlLabel, sql, orderLabel);
+      item.append(head, promptLabel, prompt, kindLabel, kind, dbLabel, db, sqlLabel, sql);
+      if (change) {
+        item.append(
+          el(
+            'p',
+            'muted small',
+            'Each student works in their own copy of this database, so nothing they do touches it. They are correct when their tables (columns, types, NOT NULL, keys, defaults and rows) end up the same as after your statements. Questions that start from the same database carry on in the same copy, in order.',
+          ),
+        );
+      } else {
+        item.append(orderLabel);
+      }
       if (q.referenceRows !== null && q.referenceRows !== undefined) {
         item.append(el('p', 'muted small', `The answer currently returns ${plural(q.referenceRows, 'row')}.`));
+      }
+      if (q.referenceTables !== null && q.referenceTables !== undefined) {
+        item.append(el('p', 'muted small', `After your statements the database has ${plural(q.referenceTables, 'table')}.`));
       }
       list.append(item);
     });
@@ -602,7 +645,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
   async function saveWorksheet() {
     editing.title = $('worksheet-title').value;
     hideDetails('worksheet-errors');
-    if (practicalNames().length === 0) {
+    if (practicalNames().length === 0 && editing.questions.some((q) => q.kind !== 'change')) {
       setStatus(
         'worksheet-status',
         'Create a practical database first (Practical databases tab), then pick it for each question.',
@@ -614,14 +657,15 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
       title: editing.title,
       questions: editing.questions.map((q) => ({
         id: q.id,
+        kind: q.kind ?? 'select',
         prompt: q.prompt,
-        database: q.database,
+        database: q.kind === 'change' && !q.database ? null : q.database,
         referenceSql: q.referenceSql,
-        orderMatters: q.orderMatters,
+        orderMatters: q.kind !== 'change' && q.orderMatters,
       })),
     };
     $('worksheet-save').disabled = true;
-    setStatus('worksheet-status', 'Checking the answer queries and saving…');
+    setStatus('worksheet-status', 'Running the answers and saving…');
     hideDetails('worksheet-errors');
     const saved = await guarded(
       'worksheet-status',

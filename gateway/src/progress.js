@@ -3,7 +3,9 @@ import mysql from 'mysql2/promise';
 import { compareSummaries, MAX_CHECK_ROWS, summarizeResult } from './answer-check.js';
 import { AnswerError } from './answer-runner.js';
 import { withScriptConnection } from './admin-db.js';
-import { ValidationError } from './identity.js';
+import { ValidationError, workspaceName } from './identity.js';
+import { answerStatements, ReferenceStatementError } from './sandbox.js';
+import { compareStates } from './table-state.js';
 
 // Progress tracking for practical classes: worksheets with auto-checked
 // answers, start/end of a practical session, the query history of every
@@ -11,6 +13,13 @@ import { ValidationError } from './identity.js';
 //
 // Students see whether each of their answers is right, and why not, but
 // never the teacher's answer query.
+//
+// A question is one of two kinds. A "select" question is answered by one
+// SELECT, checked by comparing its rows with the teacher's query. A "change"
+// question asks students to create, alter or fill tables (DDL and DML): each
+// student works in their own copy of the question's starting database (their
+// workspace, see sandbox.js) and the tables in it are compared with the
+// tables the teacher's answer statements produce.
 
 const SCHEMA_FILE = new URL('../sql/progress-schema.sql', import.meta.url);
 const RETENTION_SETTING = 'history_retention';
@@ -29,6 +38,9 @@ const SESSION_CACHE_MS = 5000;
 const HISTORY_LIMIT = 500;
 const RECENT_PER_STUDENT = 5;
 const PRACTICAL_DB_PATTERN = /^prac_[a-z0-9_]{1,59}$/;
+export const QUESTION_KINDS = ['select', 'change'];
+// Logged in the query history when a student resets their workspace.
+const RESET_MARKER = '-- Reset workspace';
 
 export class NotFoundError extends Error {
   constructor(message) {
@@ -103,23 +115,52 @@ export function validateWorksheet(input) {
       if (seenIds.has(id)) throw new ValidationError(`${label} repeats an earlier question`);
       seenIds.add(id);
     }
-    const database = text(q.database, `${label} database`, 64).toLowerCase();
-    if (!PRACTICAL_DB_PATTERN.test(database)) {
+    const kind = q.kind === undefined || q.kind === null ? 'select' : q.kind;
+    if (!QUESTION_KINDS.includes(kind)) {
+      throw new ValidationError(`${label}: the question type must be "select" or "change"`);
+    }
+    // A question that changes tables may start from an empty database.
+    const database = text(q.database, `${label} database`, 64, { optional: kind === 'change' })?.toLowerCase() ?? null;
+    if (database !== null && !PRACTICAL_DB_PATTERN.test(database)) {
       throw new ValidationError(`${label}: choose a practical database (its name starts with prac_)`);
     }
     if (q.orderMatters !== undefined && typeof q.orderMatters !== 'boolean') {
       throw new ValidationError(`${label}: "order matters" must be true or false`);
     }
+    const referenceSql = text(q.referenceSql, `${label} answer ${kind === 'change' ? 'statements' : 'query'}`, MAX_REFERENCE_SQL);
+    if (kind === 'change') {
+      try {
+        answerStatements(referenceSql);
+      } catch (error) {
+        if (error instanceof AnswerError) throw new ValidationError(`${label}: ${error.message}`);
+        throw error;
+      }
+    }
     return {
       id,
       position: index + 1,
+      kind,
       prompt: text(q.prompt, `${label} text`, MAX_PROMPT),
       database,
-      referenceSql: text(q.referenceSql, `${label} answer query`, MAX_REFERENCE_SQL),
-      orderMatters: q.orderMatters === true,
+      referenceSql,
+      orderMatters: kind === 'select' && q.orderMatters === true,
     };
   });
   return { title, questions };
+}
+
+// Groups the questions that change tables by their starting database (''
+// for an empty one), in worksheet order. Every question of a group is done
+// in the same workspace, so each one carries on from the one before.
+export function changeChains(questions) {
+  const chains = new Map();
+  for (const q of questions) {
+    if (q.kind !== 'change') continue;
+    const key = q.database ?? '';
+    if (!chains.has(key)) chains.set(key, []);
+    chains.get(key).push(q);
+  }
+  return chains;
 }
 
 export function validateRetentionDays(value) {
@@ -130,10 +171,14 @@ export function validateRetentionDays(value) {
 }
 
 export class ProgressStore {
-  constructor({ pool, config, answers, logger = console }) {
+  // queries: the QueryRunner, which runs a student's statements in their
+  // workspace on their console connection. sandboxes: the SandboxManager.
+  constructor({ pool, config, answers, sandboxes, queries, logger = console }) {
     this.pool = pool;
     this.config = config;
     this.answers = answers;
+    this.sandboxes = sandboxes;
+    this.queries = queries;
     this.logger = logger;
     const db = mysql.escapeId(config.mysql.adminDatabase);
     this.t = {
@@ -245,13 +290,14 @@ export class ProgressStore {
 
   async questions(worksheetId) {
     const [rows] = await this.pool.query(
-      `SELECT question_id, position, prompt, practical_db, reference_sql, order_matters, reference_summary
+      `SELECT question_id, position, kind, prompt, practical_db, reference_sql, order_matters, reference_summary
          FROM ${this.t.questions} WHERE worksheet_id = ? ORDER BY position`,
       [worksheetId],
     );
     return rows.map((r) => ({
       id: r.question_id,
       position: r.position,
+      kind: r.kind,
       prompt: r.prompt,
       database: r.practical_db,
       referenceSql: r.reference_sql,
@@ -267,7 +313,8 @@ export class ProgressStore {
     if (rows.length === 0) throw new NotFoundError('That worksheet no longer exists');
     const questions = (await this.questions(worksheetId)).map(({ summary, ...q }) => ({
       ...q,
-      referenceRows: summary?.rowCount ?? null,
+      referenceRows: q.kind === 'select' ? (summary?.rowCount ?? null) : null,
+      referenceTables: q.kind === 'change' && summary?.state ? Object.keys(summary.state.tables).length : null,
     }));
     return { id: rows[0].worksheet_id, title: rows[0].title, questions };
   }
@@ -298,26 +345,71 @@ export class ProgressStore {
     return summarizeResult(result);
   }
 
-  // Creates or replaces a worksheet. Every answer query is run first, so a
-  // worksheet with a broken answer is never saved. Questions removed from
-  // the worksheet lose their recorded answers.
-  async saveWorksheet(worksheetId, input) {
-    const worksheet = validateWorksheet(input);
+  // Runs the answer statements of every question that changes tables, chain
+  // by chain (see sandbox.js), and summarizes the tables they leave. Returns
+  // a map from each such question to its summary, plus problems to show the
+  // teacher.
+  async changeSummaries(questions) {
+    const summaries = new Map();
     const problems = [];
-    const summaries = [];
-    for (const question of worksheet.questions) {
+    for (const chain of changeChains(questions).values()) {
+      const seed = chain[0].database;
       try {
-        summaries.push(await this.referenceSummary(question, `Question ${question.position}`));
+        const names = await this.sandboxes.chain(
+          seed,
+          chain.map((q) => q.referenceSql),
+        );
+        for (const [k, question] of chain.entries()) {
+          summaries.set(question, { kind: 'change', state: await this.sandboxes.describe(names[k]) });
+        }
+      } catch (error) {
+        if (error instanceof ReferenceStatementError) {
+          const question = chain[error.index];
+          const earlier = chain.slice(0, error.index).map((q) => q.position);
+          const after = earlier.length > 0 ? ` (run after the answers to question ${earlier.join(', ')})` : '';
+          problems.push(`Question ${question.position}: the answer statements failed${after}: ${error.message}`);
+        } else if (error instanceof AnswerError || typeof error.sqlMessage === 'string') {
+          problems.push(`Question ${chain[0].position}: ${error.sqlMessage ?? error.message}`);
+        } else {
+          throw error;
+        }
+      }
+    }
+    return { summaries, problems };
+  }
+
+  // Summaries of every question's answer, in order, or a ValidationError
+  // listing every answer that needs fixing.
+  async summarize(questions, message) {
+    const problems = [];
+    const summaries = new Map();
+    for (const question of questions) {
+      if (question.kind === 'change') continue;
+      try {
+        summaries.set(question, await this.referenceSummary(question, `Question ${question.position}`));
       } catch (error) {
         if (!(error instanceof ValidationError)) throw error;
         problems.push(error.message);
       }
     }
+    const changes = await this.changeSummaries(questions);
+    for (const [question, summary] of changes.summaries) summaries.set(question, summary);
+    problems.push(...changes.problems);
     if (problems.length > 0) {
-      const error = new ValidationError('Some answer queries need fixing; the worksheet was not saved');
+      problems.sort((a, b) => Number(/\d+/.exec(a)?.[0]) - Number(/\d+/.exec(b)?.[0]));
+      const error = new ValidationError(message);
       error.details = problems;
       throw error;
     }
+    return questions.map((q) => summaries.get(q));
+  }
+
+  // Creates or replaces a worksheet. Every answer query is run first, so a
+  // worksheet with a broken answer is never saved. Questions removed from
+  // the worksheet lose their recorded answers.
+  async saveWorksheet(worksheetId, input) {
+    const worksheet = validateWorksheet(input);
+    const summaries = await this.summarize(worksheet.questions, 'Some answers need fixing; the worksheet was not saved');
 
     let savedId;
     const connection = await this.pool.getConnection();
@@ -351,17 +443,19 @@ export class ProgressStore {
       }
       for (let i = 0; i < worksheet.questions.length; i += 1) {
         const q = worksheet.questions[i];
-        const values = [q.position, q.prompt, q.database, q.referenceSql, q.orderMatters, JSON.stringify(summaries[i])];
+        const values = [
+          q.position, q.kind, q.prompt, q.database, q.referenceSql, q.orderMatters, JSON.stringify(summaries[i]),
+        ];
         if (q.id === null) {
           await connection.query(
             `INSERT INTO ${this.t.questions}
-               (worksheet_id, position, prompt, practical_db, reference_sql, order_matters, reference_summary)
-               VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSON))`,
+               (worksheet_id, position, kind, prompt, practical_db, reference_sql, order_matters, reference_summary)
+               VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON))`,
             [id, ...values],
           );
         } else {
           await connection.query(
-            `UPDATE ${this.t.questions} SET position = ?, prompt = ?, practical_db = ?, reference_sql = ?,
+            `UPDATE ${this.t.questions} SET position = ?, kind = ?, prompt = ?, practical_db = ?, reference_sql = ?,
                order_matters = ?, reference_summary = CAST(? AS JSON) WHERE question_id = ?`,
             [...values, q.id],
           );
@@ -518,7 +612,20 @@ export class ProgressStore {
       [id],
     );
     this.sessionCache = null;
+    if (result.affectedRows > 0) await this.cleanUpWorkspaces(id);
     return { ended: result.affectedRows };
+  }
+
+  // Removes the students' workspaces of an ended practical, and the answer
+  // templates once no practical is running. Their answers are already saved.
+  // A failure is logged: the practical has ended either way.
+  async cleanUpWorkspaces(sessionId) {
+    try {
+      await this.sandboxes.dropSessionWorkspaces(sessionId);
+      if ((await this.runningSessions()).length === 0) await this.sandboxes.dropTemplates();
+    } catch (error) {
+      this.logger.error(`Could not remove the workspaces of practical ${sessionId}`, error);
+    }
   }
 
   async refreshReferences(worksheetId) {
@@ -527,23 +634,12 @@ export class ProgressStore {
       const [rows] = await this.pool.query(`SELECT 1 FROM ${this.t.worksheets} WHERE worksheet_id = ?`, [worksheetId]);
       if (rows.length === 0) throw new NotFoundError('That worksheet no longer exists');
     }
-    const problems = [];
-    for (const question of questions) {
-      try {
-        const summary = await this.referenceSummary(question, `Question ${question.position}`);
-        await this.pool.query(`UPDATE ${this.t.questions} SET reference_summary = CAST(? AS JSON) WHERE question_id = ?`, [
-          JSON.stringify(summary),
-          question.id,
-        ]);
-      } catch (error) {
-        if (!(error instanceof ValidationError)) throw error;
-        problems.push(error.message);
-      }
-    }
-    if (problems.length > 0) {
-      const error = new ValidationError('Some answer queries in the worksheet no longer run; fix them first');
-      error.details = problems;
-      throw error;
+    const summaries = await this.summarize(questions, 'Some answers in the worksheet no longer run; fix them first');
+    for (const [i, question] of questions.entries()) {
+      await this.pool.query(`UPDATE ${this.t.questions} SET reference_summary = CAST(? AS JSON) WHERE question_id = ?`, [
+        JSON.stringify(summaries[i]),
+        question.id,
+      ]);
     }
   }
 
@@ -558,9 +654,13 @@ export class ProgressStore {
       `SELECT question_id, student_id, sql_text FROM ${this.t.answers} WHERE session_id = ?`,
       [sessionId],
     );
+    let rechecked = 0;
     for (const row of rows) {
       const question = questions.get(row.question_id);
-      if (!question) continue;
+      // An answer that changed tables was checked against the student's
+      // workspace when they submitted it; the workspace has moved on since.
+      if (!question || question.kind === 'change') continue;
+      rechecked += 1;
       const verdict = await this.check(row.student_id, question, row.sql_text);
       await this.pool.query(
         `UPDATE ${this.t.answers} SET status = ?, reason = ?
@@ -568,7 +668,7 @@ export class ProgressStore {
         [verdict.status, verdict.reason, sessionId, row.question_id, row.student_id],
       );
     }
-    return { rechecked: rows.length };
+    return { rechecked };
   }
 
   // ----------------------------------------------------------------- history
@@ -648,29 +748,93 @@ export class ProgressStore {
     return { status: verdict.correct ? 'correct' : 'wrong', reason: verdict.reason, result };
   }
 
+  // Compares the tables in a student's workspace with the tables the
+  // teacher's answer statements leave.
+  async checkWorkspace(workspace, question) {
+    if (!question.summary?.state) {
+      return { status: 'error', reason: 'The answer statements have not been checked yet' };
+    }
+    let state;
+    try {
+      state = await this.sandboxes.describe(workspace);
+    } catch (error) {
+      if (error instanceof AnswerError) return { status: 'wrong', reason: error.message };
+      throw error;
+    }
+    if (state === null) {
+      return { status: 'error', reason: `Your workspace ${workspace} was dropped. Press Reset to get it back.` };
+    }
+    const verdict = compareStates(question.summary.state, state);
+    return { status: verdict.correct ? 'correct' : 'wrong', reason: verdict.reason };
+  }
+
   async runningWorksheet(student) {
     const session = await this.runningSessionFor(student.classId);
     if (!session || session.worksheetId === null) return { session, questions: [] };
     return { session, questions: await this.questions(session.worksheetId) };
   }
 
-  // Questions are done in order: a question opens only once every earlier
-  // one has a correct answer. Returns the number of the first question that
-  // is not yet correct (everything after it is locked), or Infinity.
-  async firstOpenQuestion(sessionId, studentId, questions) {
+  async correctQuestionIds(sessionId, studentId) {
     const [rows] = await this.pool.query(
       `SELECT question_id FROM ${this.t.answers} WHERE session_id = ? AND student_id = ? AND status = 'correct'`,
       [sessionId, studentId],
     );
-    const correct = new Set(rows.map((r) => r.question_id));
+    return new Set(rows.map((r) => r.question_id));
+  }
+
+  // Questions are done in order: a question opens only once every earlier
+  // one has a correct answer. Returns the number of the first question that
+  // is not yet correct (everything after it is locked), or Infinity.
+  async firstOpenQuestion(sessionId, studentId, questions) {
+    const correct = await this.correctQuestionIds(sessionId, studentId);
     const open = questions.find((q) => !correct.has(q.id));
     return open ? open.position : Infinity;
+  }
+
+  // Where a student works on a question that changes tables: the workspace
+  // of its chain, and what a new or reset workspace starts as. Questions are
+  // done in order, so the student has finished the first `done` questions of
+  // the chain, and their workspace starts as the teacher's tables after
+  // those questions' answers.
+  workspacePlan(student, session, question, questions, correct) {
+    const chain = changeChains(questions).get(question.database ?? '');
+    const done = chain.findIndex((q) => !correct.has(q.id));
+    return {
+      name: workspaceName(student.studentId, session.id, chain[0].id),
+      chain,
+      seed: chain[0].database,
+      before: chain.slice(0, done === -1 ? chain.length : done).map((q) => q.referenceSql),
+    };
+  }
+
+  async workspaceSource(plan) {
+    if (plan.before.length === 0) return plan.seed;
+    const names = await this.sandboxes.chain(plan.seed, plan.before);
+    return names[names.length - 1];
+  }
+
+  // Creates the student's workspace if it is missing (first visit, or the
+  // teacher reset the student's databases). Returns a problem to show the
+  // student instead when the teacher's answer statements no longer run.
+  async ensureWorkspace(plan) {
+    try {
+      await this.sandboxes.ensureWorkspace(plan.name, await this.workspaceSource(plan));
+      return null;
+    } catch (error) {
+      if (error instanceof AnswerError || typeof error.sqlMessage === 'string') {
+        this.logger.error(`Could not make workspace ${plan.name}`, error);
+        return 'Your workspace could not be made. Ask your teacher to check the practical.';
+      }
+      throw error;
+    }
   }
 
   // What a student sees: the questions, and for each one they submitted
   // whether their latest answer is right (students learn from the feedback
   // straight away). Questions after the first one that is not yet correct
   // are locked and their text is not sent. Never the teacher's answer query.
+  // A question that changes tables names the student's workspace as its
+  // database, and the workspace is made if it does not exist yet.
   async studentWorksheet(student) {
     const { session, questions } = await this.runningWorksheet(student);
     if (!session) return { practical: null, questions: [] };
@@ -679,44 +843,68 @@ export class ProgressStore {
       [session.id, student.studentId],
     );
     const submitted = new Map(rows.map((r) => [r.question_id, r]));
-    const firstOpen = questions.find((q) => submitted.get(q.id)?.status !== 'correct')?.position ?? Infinity;
+    const correct = new Set(rows.filter((r) => r.status === 'correct').map((r) => r.question_id));
+    const firstOpen = questions.find((q) => !correct.has(q.id))?.position ?? Infinity;
+    const workspaces = new Map();
+    for (const q of questions) {
+      if (q.kind !== 'change' || q.position > firstOpen) continue;
+      const plan = this.workspacePlan(student, session, q, questions, correct);
+      if (!workspaces.has(plan.name)) workspaces.set(plan.name, { problem: await this.ensureWorkspace(plan) });
+      q.workspace = plan.name;
+    }
     return {
       practical: { title: session.title, className: session.className },
       questions: questions.map((q) => {
         const locked = q.position > firstOpen;
-        return {
+        const change = q.kind === 'change';
+        const entry = {
           id: q.id,
           number: q.position,
+          kind: q.kind,
           prompt: locked ? null : q.prompt,
-          database: locked ? null : q.database,
+          database: locked ? null : change ? q.workspace : q.database,
           locked,
           submittedAt: submitted.get(q.id)?.submitted_at ?? null,
           status: submitted.get(q.id)?.status ?? null,
           // The student's own saved answer, shown back to them for reference.
           answer: submitted.get(q.id)?.sql_text ?? null,
         };
+        if (change && !locked) {
+          entry.startsFrom = q.database;
+          entry.workspaceProblem = workspaces.get(q.workspace)?.problem ?? null;
+        }
+        return entry;
       }),
     };
   }
 
   // The question a student may answer now: on the running worksheet and not
-  // locked behind an earlier question that is not yet correct.
-  async answerableQuestion(student, questionId, sql) {
+  // locked behind an earlier question that is not yet correct. A question
+  // that changes tables cannot be answered again once it is correct, since
+  // later questions carry on changing the same workspace.
+  async answerableQuestion(student, questionId) {
     const { session, questions } = await this.runningWorksheet(student);
     if (!session) throw new ConflictError('No practical is running for your class right now, so answers cannot be checked.');
     const question = questions.find((q) => q.id === questionId);
     if (!question) throw new NotFoundError('That question is not on the current worksheet. Reload the page.');
-    const firstOpen = await this.firstOpenQuestion(session.id, student.studentId, questions);
+    const correct = await this.correctQuestionIds(session.id, student.studentId);
+    const firstOpen = questions.find((q) => !correct.has(q.id))?.position ?? Infinity;
     if (question.position > firstOpen) {
       throw new ConflictError(
         `Answer question ${firstOpen} correctly first. Questions open one at a time, in order.`,
       );
     }
+    if (question.kind === 'change' && correct.has(question.id)) {
+      throw new ConflictError(`Question ${question.position} is already done. Go on to the next question.`);
+    }
+    return { session, question, questions, correct };
+  }
+
+  validAnswerSql(sql) {
     if (typeof sql !== 'string') throw new ValidationError('sql is required');
     if (sql.length > ANSWER_SQL_LENGTH) {
       throw new ValidationError(`An answer can be at most ${ANSWER_SQL_LENGTH} characters long`);
     }
-    return { session, question };
   }
 
   // What the console shows for a checked answer: the query's own result
@@ -752,29 +940,88 @@ export class ProgressStore {
     return response;
   }
 
+  // Runs a student's statements for a question that changes tables in their
+  // workspace, on their console connection (so it behaves exactly like the
+  // console), then checks the tables. The changes stay: the student builds
+  // the answer up over several runs.
+  async runInWorkspace(student, context, sql) {
+    const { session, question, questions, correct } = context;
+    const plan = this.workspacePlan(student, session, question, questions, correct);
+    const problem = await this.ensureWorkspace(plan);
+    if (problem) throw new ConflictError(problem);
+    const run = await this.queries.run(student.studentId, sql, { database: plan.name });
+    let verdict = await this.checkWorkspace(plan.name, question);
+    const failed = run.results.find((r) => r.kind === 'error');
+    if (failed && verdict.status !== 'correct') verdict = { status: 'error', reason: verdict.reason };
+    const response = {
+      ...run,
+      question: { id: question.id, number: question.position },
+      verdict: { status: verdict.status, reason: verdict.status === 'correct' ? null : verdict.reason },
+    };
+    await this.logRun({ student, sql, database: plan.name, response, questionId: question.id });
+    return response;
+  }
+
   // Runs a student's query for a question and says whether it is right,
   // without saving it as their answer. The student presses Submit to save a
   // correct answer and move on. The run goes into their query history.
   async checkAnswer(student, questionId, sql) {
-    const { question } = await this.answerableQuestion(student, questionId, sql);
+    const context = await this.answerableQuestion(student, questionId);
+    this.validAnswerSql(sql);
+    if (context.question.kind === 'change') return this.runInWorkspace(student, context, sql);
+    const { question } = context;
     const verdict = await this.check(student.studentId, question, sql);
     const response = this.answerResponse(question, sql, verdict);
     await this.logRun({ student, sql, database: question.database, response, questionId: question.id });
     return response;
   }
 
-  // Checks and stores a student's answer.
-  async submitAnswer(student, questionId, sql) {
-    const { studentId } = student;
-    const { session, question } = await this.answerableQuestion(student, questionId, sql);
-    const verdict = await this.check(studentId, question, sql);
+  // Every statement a student ran without an error for a question that
+  // changes tables since they last reset it, oldest first: what the teacher
+  // sees as their answer.
+  async workspaceStatements(sessionId, studentId, questionId) {
+    const [rows] = await this.pool.query(
+      `SELECT sql_text FROM ${this.t.log}
+        WHERE session_id = ? AND student_id = ? AND question_id = ? AND outcome = 'ok' ORDER BY log_id`,
+      [sessionId, studentId, questionId],
+    );
+    const lastReset = rows.findLastIndex((r) => r.sql_text.startsWith(RESET_MARKER));
+    const text = rows
+      .slice(lastReset + 1)
+      .map((r) => r.sql_text.trim().replace(/;?$/, ';'))
+      .join('\n');
+    return text.length > ANSWER_SQL_LENGTH ? `…${text.slice(text.length - ANSWER_SQL_LENGTH + 1)}` : text;
+  }
+
+  async saveAnswer(sessionId, questionId, studentId, sql, verdict) {
     await this.pool.query(
       `INSERT INTO ${this.t.answers} (session_id, question_id, student_id, sql_text, status, reason)
          VALUES (?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE sql_text = VALUES(sql_text), status = VALUES(status), reason = VALUES(reason),
            attempts = attempts + 1, submitted_at = NOW()`,
-      [session.id, question.id, studentId, sql.trim(), verdict.status, verdict.reason],
+      [sessionId, questionId, studentId, sql, verdict.status, verdict.reason === null ? null : cut(verdict.reason, MESSAGE_LENGTH)],
     );
+  }
+
+  // Checks and stores a student's answer. For a question that changes
+  // tables nothing is run: the workspace is checked as it is now.
+  async submitAnswer(student, questionId, sql) {
+    const { studentId } = student;
+    const { session, question, questions, correct } = await this.answerableQuestion(student, questionId);
+    this.validAnswerSql(sql);
+    if (question.kind === 'change') {
+      const plan = this.workspacePlan(student, session, question, questions, correct);
+      const verdict = await this.checkWorkspace(plan.name, question);
+      const statements = (await this.workspaceStatements(session.id, studentId, question.id)) || sql.trim() || '(none)';
+      await this.saveAnswer(session.id, question.id, studentId, statements, verdict);
+      return {
+        results: [{ kind: 'note', message: `Saved your tables as your answer to question ${question.position}.` }],
+        question: { id: question.id, number: question.position },
+        verdict: { status: verdict.status, reason: verdict.status === 'correct' ? null : verdict.reason },
+      };
+    }
+    const verdict = await this.check(studentId, question, sql);
+    await this.saveAnswer(session.id, question.id, studentId, sql.trim(), verdict);
     const response = this.answerResponse(question, sql, verdict);
     response.results.push({
       kind: 'note',
@@ -782,6 +1029,35 @@ export class ProgressStore {
     });
     await this.logRun({ student, sql, database: question.database, response, questionId: question.id });
     return response;
+  }
+
+  // Puts a student's workspace back to how it was at the start of the
+  // question they are on. Their console connection is closed first so an
+  // open transaction or lock cannot hold up dropping the database.
+  async resetWorkspace(student, questionId) {
+    const { session, question, questions, correct } = await this.answerableQuestion(student, questionId);
+    if (question.kind !== 'change') throw new ValidationError('Only questions that change tables have a workspace to reset');
+    const plan = this.workspacePlan(student, session, question, questions, correct);
+    let source;
+    try {
+      source = await this.workspaceSource(plan);
+    } catch (error) {
+      if (error instanceof AnswerError || typeof error.sqlMessage === 'string') {
+        this.logger.error(`Could not reset workspace ${plan.name}`, error);
+        throw new ConflictError('Your workspace could not be made. Ask your teacher to check the practical.');
+      }
+      throw error;
+    }
+    await this.queries.closeSession(student.studentId);
+    await this.sandboxes.resetWorkspace(plan.name, source);
+    await this.logRun({
+      student,
+      sql: `${RESET_MARKER} ${plan.name} for question ${question.position}`,
+      database: plan.name,
+      response: { results: [{ kind: 'ok' }] },
+      questionId: question.id,
+    });
+    return { database: plan.name, question: { id: question.id, number: question.position } };
   }
 
   // -------------------------------------------------------- teacher overview
@@ -881,7 +1157,7 @@ export class ProgressStore {
     }
     return {
       session,
-      questions: questions.map((q) => ({ id: q.id, number: q.position, prompt: q.prompt, database: q.database })),
+      questions: questions.map((q) => ({ id: q.id, number: q.position, kind: q.kind, prompt: q.prompt, database: q.database })),
       students: [...byStudent.values()],
     };
   }
