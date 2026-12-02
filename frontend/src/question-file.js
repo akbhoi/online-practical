@@ -8,6 +8,11 @@
 //   database       prac_* database the answer runs in    blank = default
 //   answer_sql     The teacher's answer query            required
 //   order_matters  yes / no (blank = no)                 optional
+//   type           select (blank) or change              optional
+//
+// A "change" question asks students to create, alter or fill tables; its
+// answer_sql is the statements that make the change, and its database is
+// the practical database students start from ("empty" for none).
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_PROMPT = 1000;
@@ -27,7 +32,12 @@ export const COLUMNS = [
     aliases: ['answersql', 'answer', 'answerquery', 'referencesql', 'expectedsql', 'solution', 'solutionsql', 'sql', 'query'],
   },
   { key: 'orderMatters', header: 'order_matters', aliases: ['ordermatters', 'order', 'ordered', 'roworder', 'rowordermatters'] },
+  { key: 'kind', header: 'type', aliases: ['type', 'kind', 'questiontype', 'answertype'] },
 ];
+
+const SELECT_WORDS = new Set(['', 'select', 'query', 'selectquery', 'dql']);
+const CHANGE_WORDS = new Set(['change', 'changes', 'changetables', 'ddl', 'dml', 'ddldml', 'modify', 'update']);
+const EMPTY_DATABASE_WORDS = new Set(['empty', 'none', 'emptydatabase', 'blankdatabase']);
 
 // Columns that only number the rows; skipped without a warning.
 const NUMBER_COLUMNS = new Set(['', '#', 'no', 'sno', 'srno', 'slno', 'number', 'qno', 'questionno', 'questionnumber']);
@@ -207,6 +217,13 @@ export function mapHeader(rows) {
   return { headerIndex: index, columns, ignored };
 }
 
+function parseKind(value) {
+  const key = headerKey(value);
+  if (SELECT_WORDS.has(key)) return 'select';
+  if (CHANGE_WORDS.has(key)) return 'change';
+  return null;
+}
+
 function parseOrder(value) {
   const key = headerKey(value);
   if (YES.has(key)) return true;
@@ -215,7 +232,8 @@ function parseOrder(value) {
 }
 
 // Checks every data row. Returns
-//   { questions: [{ line, prompt, database, usedDefault, referenceSql, orderMatters, errors, duplicateOf }], warnings }
+//   { questions: [{ line, kind, prompt, database, usedDefault, referenceSql, orderMatters, errors, duplicateOf }], warnings }
+// database is null for a change question that starts from an empty database.
 // A row is imported only when its errors list is empty.
 export function checkRows(rows, { practicalNames, defaultDatabase }) {
   const { headerIndex, columns, ignored } = mapHeader(rows);
@@ -240,6 +258,13 @@ export function checkRows(rows, { practicalNames, defaultDatabase }) {
     if (prompt === '') errors.push('the question is empty');
     else if (prompt.length > MAX_PROMPT) errors.push(`the question is ${prompt.length} characters; at most ${MAX_PROMPT} are allowed`);
 
+    const rawKind = cell('kind');
+    let kind = parseKind(rawKind);
+    if (kind === null) {
+      errors.push(`type must be select or change, not "${rawKind}"`);
+      kind = 'select';
+    }
+
     const referenceSql = cell('referenceSql').replace(/\r\n?/g, '\n');
     if (referenceSql === '') errors.push('the answer query is empty');
     else if (referenceSql.length > MAX_REFERENCE_SQL) errors.push(`the answer query is longer than ${MAX_REFERENCE_SQL} characters`);
@@ -247,7 +272,11 @@ export function checkRows(rows, { practicalNames, defaultDatabase }) {
     let database = cell('database').toLowerCase();
     const usedDefault = database === '';
     if (usedDefault) database = defaultDatabase ?? '';
-    if (database === '') {
+    if (kind === 'change' && EMPTY_DATABASE_WORDS.has(headerKey(database))) {
+      database = null;
+    } else if (kind === 'select' && EMPTY_DATABASE_WORDS.has(headerKey(database))) {
+      errors.push('a select question needs a practical database to run in');
+    } else if (database === '') {
       errors.push('no database: create a practical database first');
     } else if (!PRACTICAL_DB_PATTERN.test(database)) {
       errors.push(`"${database}" is not a practical database name (it must start with prac_)`);
@@ -261,12 +290,13 @@ export function checkRows(rows, { practicalNames, defaultDatabase }) {
       errors.push(`order_matters must be yes or no, not "${rawOrder}"`);
       orderMatters = false;
     }
+    if (kind === 'change') orderMatters = false;
 
     const promptKey = prompt.toLowerCase().replace(/\s+/g, ' ');
     const duplicateOf = prompt === '' ? undefined : seenPrompts.get(promptKey);
     if (prompt !== '' && duplicateOf === undefined) seenPrompts.set(promptKey, row.line);
 
-    questions.push({ line: row.line, prompt, database, usedDefault, referenceSql, orderMatters, errors, duplicateOf });
+    questions.push({ line: row.line, kind, prompt, database, usedDefault, referenceSql, orderMatters, errors, duplicateOf });
   }
   if (questions.length === 0) throw new QuestionFileError('The file has a header row but no questions under it');
   return { questions, warnings };
@@ -320,9 +350,11 @@ export async function readQuestionFile(file) {
 
 export function templateExamples(database) {
   return [
-    ['Display all the details of every student.', database, 'SELECT * FROM STUDENT;', 'no'],
-    ['Display the names of employees who earn more than 50000, highest salary first.', database, 'SELECT ENAME FROM EMP WHERE SAL > 50000 ORDER BY SAL DESC;', 'yes'],
-    ['Show the number of employees in each department.', database, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP BY DEPTNO;', 'no'],
+    ['Display all the details of every student.', database, 'SELECT * FROM STUDENT;', 'no', 'select'],
+    ['Display the names of employees who earn more than 50000, highest salary first.', database, 'SELECT ENAME FROM EMP WHERE SAL > 50000 ORDER BY SAL DESC;', 'yes', 'select'],
+    ['Show the number of employees in each department.', database, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP BY DEPTNO;', 'no', 'select'],
+    ['Add a column BONUS DECIMAL(8,2) to EMP and give every employee in department 10 a bonus of 5000.', database, 'ALTER TABLE EMP ADD BONUS DECIMAL(8,2);\nUPDATE EMP SET BONUS = 5000 WHERE DEPTNO = 10;', 'no', 'change'],
+    ['Create a table BOOK with BOOKNO INT as the primary key and TITLE VARCHAR(40) NOT NULL, then add the book 1, "Computer Science".', 'empty', "CREATE TABLE BOOK (BOOKNO INT PRIMARY KEY, TITLE VARCHAR(40) NOT NULL);\nINSERT INTO BOOK VALUES (1, 'Computer Science');", 'no', 'change'],
   ];
 }
 
@@ -336,9 +368,10 @@ export function templateHelp(practicalNames) {
     [''],
     ['Column', 'What to put in it'],
     ['question', 'Required. The question students see (up to 1000 characters).'],
-    ['database', `The practical database the answer runs in. Leave blank to use the one you pick when importing. Yours: ${practicalNames.length ? practicalNames.join(', ') : 'none yet (create one in the Practical databases tab)'}.`],
-    ['answer_sql', 'Required. Your answer query. Students never see it. A student is correct when their query returns the same rows.'],
+    ['database', `The practical database the answer runs in (for a change question: the one students start from, or "empty" to start with no tables). Leave blank to use the one you pick when importing. Yours: ${practicalNames.length ? practicalNames.join(', ') : 'none yet (create one in the Practical databases tab)'}.`],
+    ['answer_sql', 'Required. Your answer query, or for a change question the statements that make the change. Students never see it. A student is correct when their query returns the same rows, or for a change question when their tables end up the same as yours.'],
     ['order_matters', 'yes when the question asks for a particular order (ORDER BY), otherwise no or blank.'],
+    ['type', 'select (or blank) for a question answered with one SELECT. change for a question where students create, alter or fill tables (CREATE TABLE, ALTER TABLE, INSERT, UPDATE, DELETE). Each student works in their own copy of the database, and the questions that change the same database carry on from each other.'],
     [''],
     ['One row per question, in the order students will see them. Keep the first row (the column names).'],
     [`A worksheet holds at most ${MAX_QUESTIONS} questions. The example rows can be replaced or deleted.`],
@@ -357,7 +390,10 @@ export function templateCsv(practicalNames) {
 export async function templateXlsx(practicalNames) {
   const { writeXlsx } = await import('./xlsx.js');
   const database = practicalNames[0] ?? 'prac_school';
-  const validations = [{ range: 'D2:D1000', values: ['yes', 'no'] }];
+  const validations = [
+    { range: 'D2:D1000', values: ['yes', 'no'] },
+    { range: 'E2:E1000', values: ['select', 'change'] },
+  ];
   const list = practicalNames.join(',');
   // Excel limits a list typed into a validation rule to 255 characters.
   if (practicalNames.length > 0 && list.length <= 250) validations.push({ range: 'B2:B1000', values: practicalNames });
@@ -365,7 +401,7 @@ export async function templateXlsx(practicalNames) {
     {
       name: QUESTIONS_SHEET,
       header: true,
-      widths: [60, 18, 70, 15],
+      widths: [60, 18, 70, 15, 12],
       rows: [templateHeader(), ...templateExamples(database)],
       validations,
     },

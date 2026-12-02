@@ -10,6 +10,7 @@ import { dummyHash, verifyPassword } from './passwords.js';
 import { ProgressStore } from './progress.js';
 import { progressRoutes } from './progress-routes.js';
 import { QueryRunner } from './query-runner.js';
+import { SandboxManager } from './sandbox.js';
 import { RateLimiter, TooManyRequestsError } from './rate-limit.js';
 import { SIGNATURE_HEADER, SignatureVerifier, TIMESTAMP_HEADER } from './signing.js';
 import { classIdOrNull, StudentStore } from './students.js';
@@ -104,15 +105,16 @@ export async function createGateway(config, { logger = console } = {}) {
     throw error;
   }
   const policy = new AccessPolicy(store);
-  const progress = new ProgressStore({
-    pool,
-    config,
-    answers: new AnswerRunner({ config, adminPool: pool }),
-    logger,
-  });
+  const answers = new AnswerRunner({ config, adminPool: pool });
+  const sandboxes = new SandboxManager({ config, adminPool: pool, answers, logger });
+  const progress = new ProgressStore({ pool, config, answers, sandboxes, queries: runner, logger });
   try {
     await progress.ensureSchema();
     await migrateAdminDatabase(pool, config.mysql.adminDatabase, { logger });
+    await sandboxes.ensureAccount();
+    // A template half made when the gateway stopped would look complete;
+    // they are all rebuilt when needed.
+    await sandboxes.dropTemplates();
   } catch (error) {
     await runner.closeAll();
     await pool.end();

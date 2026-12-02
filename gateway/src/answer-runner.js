@@ -67,7 +67,7 @@ function cellText(value, binary) {
   return String(value);
 }
 
-function openConnection(options) {
+export function openConnection(options) {
   return new Promise((resolve, reject) => {
     const connection = mysql.createConnection({
       charset: 'utf8mb4',
@@ -91,13 +91,13 @@ function openConnection(options) {
   });
 }
 
-function plainQuery(connection, sql, values) {
+export function plainQuery(connection, sql, values) {
   return new Promise((resolve, reject) => {
     connection.query(sql, values, (error) => (error ? reject(error) : resolve()));
   });
 }
 
-function closeConnection(connection) {
+export function closeConnection(connection) {
   return new Promise((resolve) => {
     connection.end((error) => {
       if (error) connection.destroy();

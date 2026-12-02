@@ -32,6 +32,14 @@ export function progressRoutes({ progress, requireStudent, limitStudent, teacher
       return progress.submitAnswer(student, questionId, body.sql);
     },
 
+    // Puts the student's workspace for a question that changes tables back
+    // to how it was at the start of the question.
+    async 'student/workspace/reset'(body) {
+      const student = await requireStudent(body);
+      limitStudent(student.studentId);
+      return progress.resetWorkspace(student, positiveId(body.questionId, 'questionId'));
+    },
+
     async 'teacher/worksheets'() {
       return { worksheets: await progress.listWorksheets() };
     },

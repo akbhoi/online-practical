@@ -37,6 +37,10 @@ const worksheet = createWorksheet({
   onQuestionDatabase: (database) => {
     if (database && database !== currentDatabase) setDatabase(database);
   },
+  onWorkspaceReset: (database) => {
+    setDatabase(database);
+    loadDatabases();
+  },
   onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
 });
 let running = false;
@@ -130,8 +134,10 @@ function startConsole(me) {
 
 // A SELECT for the open practical question, in that question's database, is
 // checked against it: the student sees the result and whether it is right.
-// Anything else (SHOW TABLES, DESCRIBE, a query in another database) runs as
-// a normal console query.
+// For a question that changes tables, anything run in the student's
+// workspace runs there and the tables are checked afterwards. Anything else
+// (SHOW TABLES, DESCRIBE, a query in another database) runs as a normal
+// console query.
 async function runForQuestion(question, sql) {
   const result = await api('/api/check', { method: 'POST', body: { questionId: question.id, sql } });
   const block = renderRun({ sql, results: result.results });
@@ -140,9 +146,19 @@ async function runForQuestion(question, sql) {
     if (result.verdict.status === 'correct') line.textContent += ' · press Submit to save it and go on';
     block.prepend(line);
   }
-  block.prepend(el('p', 'answer-label', `Checked against question ${question.number}`));
+  const label = question.kind === 'change'
+    ? `Ran in your workspace · tables checked against question ${question.number}`
+    : `Checked against question ${question.number}`;
+  block.prepend(el('p', 'answer-label', label));
   output.prepend(block);
+  if (result.database !== undefined) setDatabase(result.database);
   worksheet.runChecked(question, sql, result.verdict);
+  if (changesDatabases(sql)) await loadDatabases();
+}
+
+function checksQuestion(question, sql) {
+  if (!question || currentDatabase !== question.database) return false;
+  return question.kind === 'change' || looksLikeSelect(sql);
 }
 
 async function runConsole(sql, { keepText }) {
@@ -172,12 +188,16 @@ async function runSql(sql) {
   history.add(sql);
   const question = worksheet.activeQuestion();
   try {
-    if (question && looksLikeSelect(sql) && currentDatabase === question.database) {
+    if (checksQuestion(question, sql)) {
       await runForQuestion(question, sql);
     } else {
       // During a practical the text stays in the box, to build the answer on.
       await runConsole(sql, { keepText: question !== null });
-      if (question && looksLikeSelect(sql)) {
+      if (question && question.kind === 'change') {
+        output.firstElementChild?.append(
+          el('p', 'note', `Not checked: question ${question.number} is done in your workspace ${question.database}. Pick it in the Database list to work on the question.`),
+        );
+      } else if (question && looksLikeSelect(sql)) {
         output.firstElementChild?.append(
           el('p', 'note', `Not checked: question ${question.number} runs in ${question.database}. Pick it in the Database list to check your answer.`),
         );

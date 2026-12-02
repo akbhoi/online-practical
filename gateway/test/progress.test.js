@@ -192,7 +192,7 @@ describe('progress tracking', () => {
     assert.equal(view.practical.title, 'XII-A Practical 3');
     assert.deepEqual(
       view.questions.map((x) => Object.keys(x).sort()),
-      Array(3).fill(['answer', 'database', 'id', 'locked', 'number', 'prompt', 'status', 'submittedAt']),
+      Array(3).fill(['answer', 'database', 'id', 'kind', 'locked', 'number', 'prompt', 'status', 'submittedAt']),
     );
     assert.ok(!JSON.stringify(view).includes('SAL > 50000'));
   });

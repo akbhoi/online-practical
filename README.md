@@ -67,11 +67,35 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   teacher sets (90 days by default).
 
   ![Live class view](docs/screenshots/progress.png)
+* **Questions where students change tables (DDL and DML).** A worksheet
+  question can be of type *change tables* instead of *SELECT*: the teacher
+  writes the statements that make the change (`CREATE TABLE`, `ALTER TABLE`,
+  `INSERT`, `UPDATE`, `DELETE`, `DROP TABLE`) and picks the practical
+  database students start from, or an empty one. Each student works in their
+  own workspace database, `s_<id>_p<practical>_q<question>`, a full copy of
+  the starting database (rows, keys and foreign keys) made when the question
+  opens, so nobody can change the practical database or another student's
+  work. Every run in the workspace is checked straight away by comparing the
+  student's tables with the tables the teacher's statements produce: table
+  names, column names and types, NOT NULL, DEFAULT, AUTO_INCREMENT, primary,
+  unique and foreign keys, and the rows in any order (column order, plain
+  indexes, CHECK constraints, views and triggers are not compared). The
+  student sees the first difference, e.g. "Table item: column qty should not
+  allow NULL". Questions that start from the same database carry on in the
+  same workspace in order, so question 2 can insert into the table question 1
+  created, and **Reset** puts the workspace back to how it was at the start of
+  the current question. The teacher's statements run on hidden copies
+  (`s__ref_…`) as a MySQL account, `console_reference`, that can only change
+  those copies and read practicals; the gateway creates it at startup.
+  Workspaces are dropped when the practical ends; a student's saved answer is
+  the statements they ran since their last reset.
 * **Bulk question import.** Instead of typing questions one by one, the
   teacher can write them in Excel (or have an AI tool generate them) and add
   them to a worksheet from an `.xlsx`, `.csv`, tab-separated `.tsv`/`.txt` or
   `.json` file. The worksheet editor offers an Excel and a CSV template with
-  the columns `question`, `database`, `answer_sql` and `order_matters`; header
+  the columns `question`, `database`, `answer_sql`, `order_matters` and `type`
+  (`select`, or `change` for a question that changes tables, whose `database`
+  may be `empty`); header
   names are matched loosely (`Question Text`, `DB`, `Answer SQL` all work) and
   extra columns are skipped. Every row is checked in the browser and shown in
   a preview with the problems in each row; the good rows are added to the

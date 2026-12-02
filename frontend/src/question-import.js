@@ -132,7 +132,7 @@ export function createQuestionImport({ practicalNames, questionCount, onImport }
     const scroll = el('div', 'table-scroll');
     const table = el('table', 'grid import-preview');
     const head = el('tr');
-    for (const name of [loaded.lineLabel, 'Question', 'Database', 'Order matters', 'Check']) head.append(el('th', '', name));
+    for (const name of [loaded.lineLabel, 'Question', 'Type', 'Database', 'Order matters', 'Check']) head.append(el('th', '', name));
     const thead = el('thead');
     thead.append(head);
     table.append(thead);
@@ -142,8 +142,9 @@ export function createQuestionImport({ practicalNames, questionCount, onImport }
       tr.append(
         el('td', 'num', String(q.line)),
         el('td', 'import-prompt', q.prompt || '—'),
-        el('td', 'mono', q.database || '—'),
-        el('td', '', q.orderMatters ? 'yes' : 'no'),
+        el('td', '', q.kind === 'change' ? 'change tables' : 'select'),
+        el('td', 'mono', q.database === null ? '(empty)' : q.database || '—'),
+        el('td', '', q.kind === 'change' ? '—' : q.orderMatters ? 'yes' : 'no'),
       );
       const check = el('td', 'import-check');
       if (q.errors.length) {
@@ -175,7 +176,13 @@ export function createQuestionImport({ practicalNames, questionCount, onImport }
     add.disabled = ready.length === 0 || tooMany;
     add.addEventListener('click', () => {
       onImport(
-        ready.map((q) => ({ prompt: q.prompt, database: q.database, referenceSql: q.referenceSql, orderMatters: q.orderMatters })),
+        ready.map((q) => ({
+          kind: q.kind,
+          prompt: q.prompt,
+          database: q.database,
+          referenceSql: q.referenceSql,
+          orderMatters: q.orderMatters,
+        })),
         loaded.title,
       );
       const count = ready.length;

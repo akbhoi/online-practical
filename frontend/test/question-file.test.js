@@ -58,7 +58,7 @@ test('maps headers by alias, in any order, and checks every row', () => {
   assert.deepEqual(warnings, ['These columns are not used and were skipped: "Marks"']);
   const [a, b, c, d, e, f, g] = questions;
   assert.deepEqual(a, {
-    line: 2, prompt: 'Show students', database: 'prac_school', usedDefault: false,
+    line: 2, kind: 'select', prompt: 'Show students', database: 'prac_school', usedDefault: false,
     referenceSql: 'SELECT * FROM STUDENT;', orderMatters: false, errors: [], duplicateOf: undefined,
   });
   assert.equal(b.database, 'prac_shop');
@@ -115,8 +115,25 @@ test('reads JSON lists and { title, questions }', () => {
 
 test('the CSV template reads back cleanly', () => {
   const { questions } = checkRows(rows(templateCsv(names).replace(/^﻿/, '')), opts);
-  assert.equal(questions.length, 3);
+  assert.equal(questions.length, 5);
   assert.ok(questions.every((q) => q.errors.length === 0));
+  assert.deepEqual(questions.map((q) => q.kind), ['select', 'select', 'select', 'change', 'change']);
+  assert.deepEqual([questions[3].database, questions[4].database], [names[0], null]);
+});
+
+test('reads the question type, and "empty" as the starting database of a change question', () => {
+  const text = [
+    'question,database,answer_sql,order_matters,type',
+    'Add a column,prac_school,ALTER TABLE T ADD C INT,yes,DDL',
+    'Make a table,empty,CREATE TABLE T (A INT),,change',
+    'Look,empty,SELECT 1,,select',
+    'Odd,prac_school,SELECT 1,,drop',
+  ].join('\n');
+  const [change, fromEmpty, selectEmpty, odd] = checkRows(rows(text), opts).questions;
+  assert.deepEqual([change.kind, change.database, change.orderMatters, change.errors], ['change', 'prac_school', false, []]);
+  assert.deepEqual([fromEmpty.kind, fromEmpty.database, fromEmpty.errors], ['change', null, []]);
+  assert.deepEqual(selectEmpty.errors, ['a select question needs a practical database to run in']);
+  assert.deepEqual(odd.errors, ['type must be select or change, not "drop"']);
 });
 
 function fakeFile(name, content) {

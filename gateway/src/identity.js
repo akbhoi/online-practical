@@ -100,6 +100,25 @@ export const PRACTICAL_DATABASE_PATTERN = 'prac\\_%';
 // practical databases, never student or admin data.
 export const TEACHER_MYSQL_USER = 'console_teacher';
 
+// Worksheet questions where students change tables (CREATE, ALTER, INSERT,
+// UPDATE, DELETE) are checked against copies of a practical database that
+// the teacher's answer statements have been run on. Those copies are named
+// s__ref_<hash>: the gateway can manage them (they match its s_% grant) but
+// no student can see them, because a student's databases are s_<id> and
+// s_<id>_..., and an id is never empty. The answer statements run as
+// console_reference, which can only change these copies and read practicals.
+export const REFERENCE_MYSQL_USER = 'console_reference';
+export const REFERENCE_DATABASE_PREFIX = 's__ref_';
+export const REFERENCE_DATABASE_PATTERN = 's\\_\\_ref\\_%';
+
+// The database a student works in for questions that change tables: their
+// own copy of the question's starting database for one practical. It is one
+// of the student's extra databases (s_<id>_...), so their existing grant
+// covers it and it counts towards their storage quota.
+export function workspaceName(studentId, sessionId, chainId) {
+  return `s_${studentId}_p${sessionId}_q${chainId}`;
+}
+
 // Database a request asks to run in (the console's database picker). Only a
 // plain identifier is accepted; whether the account may use it is left to
 // MySQL's own privilege check.

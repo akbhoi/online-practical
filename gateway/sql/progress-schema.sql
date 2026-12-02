@@ -19,8 +19,10 @@ CREATE TABLE IF NOT EXISTS worksheet_questions (
   question_id       INT UNSIGNED      NOT NULL AUTO_INCREMENT PRIMARY KEY,
   worksheet_id      INT UNSIGNED      NOT NULL,
   position          SMALLINT UNSIGNED NOT NULL COMMENT 'Question number, from 1',
+  kind              ENUM('select', 'change') NOT NULL DEFAULT 'select'
+                    COMMENT 'select: one SELECT is checked; change: students change tables',
   prompt            VARCHAR(1000)     NOT NULL,
-  practical_db      VARCHAR(64)       NOT NULL COMMENT 'prac_* database the answer runs in',
+  practical_db      VARCHAR(64)       NULL COMMENT 'prac_* database the answer runs in (or starts from); NULL: empty',
   reference_sql     TEXT              NOT NULL,
   order_matters     BOOLEAN           NOT NULL DEFAULT FALSE,
   reference_summary JSON              NULL COMMENT 'Shape and hashes of the reference result',

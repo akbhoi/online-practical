@@ -100,8 +100,30 @@ async function migrateSessions(pool, database, logger) {
   }
 }
 
+// Worksheet questions where students change tables (DDL and DML): a kind
+// column (existing questions are SELECT questions) and an optional starting
+// database (NULL: students start from an empty database).
+async function migrateQuestions(pool, database, logger) {
+  const table = `${mysql.escapeId(database)}.worksheet_questions`;
+  if (!(await columnInfo(pool, database, 'worksheet_questions', 'kind'))) {
+    logger.log('Migrating worksheets: adding questions where students change tables');
+    await pool.query(
+      `ALTER TABLE ${table} ADD COLUMN kind ENUM('select', 'change') NOT NULL DEFAULT 'select'
+         COMMENT 'select: one SELECT is checked; change: students change tables' AFTER position`,
+    );
+  }
+  const practicalDb = await columnInfo(pool, database, 'worksheet_questions', 'practical_db');
+  if (practicalDb && practicalDb.nullable === 'NO') {
+    await pool.query(
+      `ALTER TABLE ${table} MODIFY practical_db VARCHAR(64) NULL
+         COMMENT 'prac_* database the answer runs in (or starts from); NULL: empty'`,
+    );
+  }
+}
+
 // Runs after admin-schema.sql and progress-schema.sql have been applied.
 export async function migrateAdminDatabase(pool, database, { logger = console } = {}) {
   await migrateStudents(pool, database, logger);
   await migrateSessions(pool, database, logger);
+  await migrateQuestions(pool, database, logger);
 }
