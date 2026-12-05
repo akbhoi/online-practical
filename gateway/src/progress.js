@@ -500,6 +500,11 @@ export class ProgressStore {
       startedAt: r.started_at,
       endedAt: r.ended_at,
       running: r.ended_at === null,
+      // A paused practical still holds its class's place and keeps every
+      // answer and workspace, but nobody can check or submit answers until
+      // the teacher resumes it.
+      pausedAt: r.paused_at ?? null,
+      paused: r.ended_at === null && r.paused_at != null,
     };
   }
 
@@ -508,7 +513,7 @@ export class ProgressStore {
   async runningSessions() {
     if (this.sessionCache && Date.now() - this.sessionCachedAt < SESSION_CACHE_MS) return this.sessionCache.value;
     const [rows] = await this.pool.query(
-      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at,
+      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at, s.paused_at,
               w.title AS worksheet_title
          FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
         WHERE s.running = 1 ORDER BY s.session_id`,
@@ -531,7 +536,7 @@ export class ProgressStore {
 
   async getSession(sessionId) {
     const [rows] = await this.pool.query(
-      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at,
+      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at, s.paused_at,
               w.title AS worksheet_title
          FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
          WHERE s.session_id = ?`,
@@ -543,7 +548,7 @@ export class ProgressStore {
 
   async listSessions() {
     const [rows] = await this.pool.query(
-      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at,
+      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at, s.paused_at,
               w.title AS worksheet_title
          FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
          ORDER BY s.session_id DESC LIMIT 100`,
@@ -614,6 +619,36 @@ export class ProgressStore {
     this.sessionCache = null;
     if (result.affectedRows > 0) await this.cleanUpWorkspaces(id);
     return { ended: result.affectedRows };
+  }
+
+  // Pauses a running practical, e.g. when the period ends before the class
+  // has finished: students keep their answers and workspaces but cannot
+  // check, submit or reset until the teacher resumes it, the next day or
+  // later. Only the teacher can pause or resume.
+  async pauseSession(sessionId) {
+    const [result] = await this.pool.query(
+      `UPDATE ${this.t.sessions} SET paused_at = NOW() WHERE session_id = ? AND running = 1 AND paused_at IS NULL`,
+      [sessionId],
+    );
+    this.sessionCache = null;
+    const session = await this.getSession(sessionId);
+    if (result.affectedRows === 0 && !session.running) {
+      throw new ConflictError('That practical has ended, so it cannot be paused.');
+    }
+    return session;
+  }
+
+  async resumeSession(sessionId) {
+    const [result] = await this.pool.query(
+      `UPDATE ${this.t.sessions} SET paused_at = NULL WHERE session_id = ? AND running = 1 AND paused_at IS NOT NULL`,
+      [sessionId],
+    );
+    this.sessionCache = null;
+    const session = await this.getSession(sessionId);
+    if (result.affectedRows === 0 && !session.running) {
+      throw new ConflictError('That practical has ended, so it cannot be resumed.');
+    }
+    return session;
   }
 
   // Removes the students' workspaces of an ended practical, and the answer
@@ -688,7 +723,8 @@ export class ProgressStore {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           studentId,
-          session?.id ?? null,
+          // Queries run while the practical is paused are not part of it.
+          session && !session.paused ? session.id : null,
           questionId,
           typeof database === 'string' ? cut(database, 64) : null,
           cut(sql.trim(), LOG_SQL_LENGTH),
@@ -843,6 +879,7 @@ export class ProgressStore {
       [session.id, student.studentId],
     );
     const submitted = new Map(rows.map((r) => [r.question_id, r]));
+    const lastRuns = await this.lastRuns(session.id, student.studentId);
     const correct = new Set(rows.filter((r) => r.status === 'correct').map((r) => r.question_id));
     const firstOpen = questions.find((q) => !correct.has(q.id))?.position ?? Infinity;
     const workspaces = new Map();
@@ -853,7 +890,7 @@ export class ProgressStore {
       q.workspace = plan.name;
     }
     return {
-      practical: { title: session.title, className: session.className },
+      practical: { title: session.title, className: session.className, paused: session.paused },
       questions: questions.map((q) => {
         const locked = q.position > firstOpen;
         const change = q.kind === 'change';
@@ -869,6 +906,11 @@ export class ProgressStore {
           // The student's own saved answer, shown back to them for reference.
           answer: submitted.get(q.id)?.sql_text ?? null,
         };
+        // The last query run for an open SELECT question, so a student who
+        // closed the tab (or comes back after a pause) finds it in the box.
+        // Not for questions that change tables: running those again would
+        // change the tables twice.
+        if (!change && !locked) entry.lastRun = lastRuns.get(q.id) ?? null;
         if (change && !locked) {
           entry.startsFrom = q.database;
           entry.workspaceProblem = workspaces.get(q.workspace)?.problem ?? null;
@@ -878,6 +920,18 @@ export class ProgressStore {
     };
   }
 
+  // The latest query a student ran for each question of a practical.
+  async lastRuns(sessionId, studentId) {
+    const [rows] = await this.pool.query(
+      `SELECT l.question_id, l.sql_text FROM ${this.t.log} l
+         JOIN (SELECT question_id, MAX(log_id) AS log_id FROM ${this.t.log}
+                WHERE session_id = ? AND student_id = ? AND question_id IS NOT NULL GROUP BY question_id) latest
+           ON latest.log_id = l.log_id`,
+      [sessionId, studentId],
+    );
+    return new Map(rows.map((r) => [r.question_id, r.sql_text]));
+  }
+
   // The question a student may answer now: on the running worksheet and not
   // locked behind an earlier question that is not yet correct. A question
   // that changes tables cannot be answered again once it is correct, since
@@ -885,6 +939,11 @@ export class ProgressStore {
   async answerableQuestion(student, questionId) {
     const { session, questions } = await this.runningWorksheet(student);
     if (!session) throw new ConflictError('No practical is running for your class right now, so answers cannot be checked.');
+    if (session.paused) {
+      throw new ConflictError(
+        'Your teacher has paused this practical. Your answers and tables are saved; carry on when your teacher resumes it.',
+      );
+    }
     const question = questions.find((q) => q.id === questionId);
     if (!question) throw new NotFoundError('That question is not on the current worksheet. Reload the page.');
     const correct = await this.correctQuestionIds(session.id, student.studentId);

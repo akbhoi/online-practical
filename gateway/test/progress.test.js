@@ -192,7 +192,10 @@ describe('progress tracking', () => {
     assert.equal(view.practical.title, 'XII-A Practical 3');
     assert.deepEqual(
       view.questions.map((x) => Object.keys(x).sort()),
-      Array(3).fill(['answer', 'database', 'id', 'kind', 'locked', 'number', 'prompt', 'status', 'submittedAt']),
+      [
+        ['answer', 'database', 'id', 'kind', 'lastRun', 'locked', 'number', 'prompt', 'status', 'submittedAt'],
+        ...Array(2).fill(['answer', 'database', 'id', 'kind', 'locked', 'number', 'prompt', 'status', 'submittedAt']),
+      ],
     );
     assert.ok(!JSON.stringify(view).includes('SAL > 50000'));
   });
@@ -363,6 +366,37 @@ describe('progress tracking', () => {
     assert.deepEqual([b[1], ...b.slice(7)], ['Bhavin', '1', '1', '0', '2', '3']);
   });
 
+  it('lets the teacher pause the practical and resume it later with every answer kept', async () => {
+    const paused = await ok('/v1/teacher/session/pause', { sessionId: session.id });
+    assert.deepEqual([paused.running, paused.paused], [true, true]);
+    assert.ok(paused.pausedAt);
+    assert.equal((await ok('/v1/teacher/session/pause', { sessionId: session.id })).paused, true, 'pausing twice is harmless');
+    const list = await ok('/v1/teacher/session/list', {});
+    assert.deepEqual(list.running.map((r) => [r.id, r.paused]), [[session.id, true]]);
+    const blocked = await call('/v1/teacher/session/start', { title: 'Other', worksheetId: worksheet.id });
+    assert.equal(blocked.status, 409, 'a paused practical keeps its class');
+
+    const view = await ok('/v1/student/worksheet', { studentId: ROLL_B, ip: IP });
+    assert.equal(view.practical.paused, true);
+    assert.deepEqual(view.questions.map((x) => x.status), ['correct', 'correct', 'error']);
+    assert.equal(view.questions[2].lastRun, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP DEPTNO', 'the last query comes back after closing the tab');
+    const checked = await check(ROLL_B, q.grouped, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP BY DEPTNO');
+    assert.equal(checked.status, 409);
+    assert.match(checked.body.error, /paused/);
+    assert.equal((await submit(ROLL_B, q.grouped, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP BY DEPTNO')).status, 409);
+    await query(ROLL_B, 'SELECT 2 AS while_paused');
+    let detail = await ok('/v1/teacher/student-activity', { sessionId: session.id, roll: ROLL_B });
+    assert.ok(!detail.history.some((h) => h.sql === 'SELECT 2 AS while_paused'), 'queries while paused are not part of the practical');
+
+    const resumed = await ok('/v1/teacher/session/resume', { sessionId: session.id });
+    assert.deepEqual([resumed.running, resumed.paused, resumed.pausedAt], [true, false, null]);
+    assert.equal((await ok('/v1/student/worksheet', { studentId: ROLL_B, ip: IP })).practical.paused, false);
+    const again = await check(ROLL_B, q.grouped, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP BY DEPTNO');
+    assert.deepEqual(again.body.verdict, { status: 'correct', reason: null });
+    detail = await ok('/v1/teacher/student-activity', { sessionId: session.id, roll: ROLL_B });
+    assert.equal(detail.answers.length, 3, 'answers from before the pause are kept');
+  });
+
   it('ends the practical and stops accepting answers', async () => {
     assert.deepEqual(await ok('/v1/teacher/session/end', {}), { ended: 1 });
     const late = await submit(ROLL_A, q.grouped, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP BY DEPTNO');
@@ -373,6 +407,8 @@ describe('progress tracking', () => {
     assert.ok(!history.some((h) => h.sql === 'SELECT 1'));
     const overview = await ok('/v1/teacher/session/overview', { sessionId: session.id });
     assert.equal(overview.session.running, false);
+    assert.equal((await call('/v1/teacher/session/pause', { sessionId: session.id })).status, 409);
+    assert.equal((await call('/v1/teacher/session/resume', { sessionId: session.id })).status, 409);
   });
 
   it('purges history past the retention period and can clear it all', async () => {
@@ -381,7 +417,7 @@ describe('progress tracking', () => {
     assert.equal(bad.status, 400);
     const saved = await ok('/v1/teacher/history/retention', { days: 30 });
     assert.equal(saved.days, 30);
-    assert.equal(saved.purged, 9);
+    assert.equal(saved.purged, 11);
     const stats = await ok('/v1/teacher/history/stats', {});
     assert.equal(stats.retentionDays, 30);
     assert.ok(stats.rows > 0);

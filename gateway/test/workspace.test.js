@@ -285,6 +285,24 @@ describe('questions where students change tables', () => {
     assert.deepEqual(again.results[0].rows, [['2']]);
   });
 
+  it('keeps the workspace while the practical is paused, so the student carries on after resuming', async () => {
+    const own = `s_${ROLL_B}_p${session.id}_q${q.addColumn}`;
+    const started = await check(ROLL_B, q.addColumn, 'ALTER TABLE DEPT ADD CITY VARCHAR(10)');
+    assert.equal(started.body.verdict.status, 'wrong');
+    await ok('/v1/teacher/session/pause', { sessionId: session.id });
+    assert.equal((await check(ROLL_B, q.addColumn, 'ALTER TABLE DEPT MODIFY CITY VARCHAR(20)')).status, 409);
+    assert.equal((await reset(ROLL_B, q.addColumn)).status, 409, 'no reset while paused');
+    const view = await worksheetOf(ROLL_B);
+    assert.equal(view.practical.paused, true);
+    assert.equal(view.questions[1].database, own);
+    assert.equal(view.questions[1].lastRun, undefined, 'statements that change tables are not put back in the box');
+    await ok('/v1/teacher/session/resume', { sessionId: session.id });
+    const kept = await query(ROLL_B, "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'dept' AND COLUMN_NAME = 'city'", own);
+    assert.deepEqual(kept.results[0].rows, [['varchar(10)']]);
+    const done = await check(ROLL_B, q.addColumn, 'ALTER TABLE DEPT MODIFY CITY VARCHAR(20)');
+    assert.deepEqual(done.body.verdict, { status: 'correct', reason: null });
+  });
+
   it('drops the workspaces and the teacher\'s copies when the practical ends', async () => {
     assert.ok((await databases(`s\\_%\\_p${session.id}\\_q%`)).length >= 3);
     await query(ROLL_A, `CREATE DATABASE s_${ROLL_A}_mine`);

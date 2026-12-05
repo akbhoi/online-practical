@@ -94,6 +94,13 @@ async function migrateSessions(pool, database, logger) {
   if (!(await indexExists(pool, database, 'practical_sessions', 'session_running'))) {
     await pool.query(`ALTER TABLE ${table} ADD KEY session_running (running)`);
   }
+  if (!(await columnInfo(pool, database, 'practical_sessions', 'paused_at'))) {
+    logger.log('Migrating practicals: adding pause and resume');
+    await pool.query(
+      `ALTER TABLE ${table} ADD COLUMN paused_at TIMESTAMP NULL
+         COMMENT 'Set while the teacher has paused the practical' AFTER ended_at`,
+    );
+  }
   // The old key allowed one running practical in the whole school.
   if (await indexExists(pool, database, 'practical_sessions', 'one_running')) {
     await pool.query(`ALTER TABLE ${table} DROP INDEX one_running`);

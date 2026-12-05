@@ -67,6 +67,16 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   teacher sets (90 days by default).
 
   ![Live class view](docs/screenshots/progress.png)
+* **Pause and resume.** When the period ends before the class has finished,
+  the teacher presses **Pause practical** instead of ending it. Students keep
+  their answers, their place in the worksheet and their workspace tables, and
+  see that the practical is paused; nobody can check, submit or reset until
+  the teacher presses **Resume practical**, the next day or later. Only the
+  teacher can pause or resume. A paused practical keeps its class and does
+  not stop the VM from being powered off, and queries run while it is paused
+  are not counted in it.
+
+  ![Paused practical on the teacher page](docs/screenshots/pause-teacher.png)
 * **Questions where students change tables (DDL and DML).** A worksheet
   question can be of type *change tables* instead of *SELECT*: the teacher
   writes the statements that make the change (`CREATE TABLE`, `ALTER TABLE`,

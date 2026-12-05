@@ -214,7 +214,7 @@ page shows the lab server's state at the top (**Lab server on**, **starting**,
 * **Start practical** refuses while the lab server is not on, and tells you
   to power it on first.
 * **Power off** asks for confirmation, and asks again if a practical is still
-  running.
+  running (a paused practical does not count: its work is saved).
 * Students see "The lab server is switched off. Ask your teacher to turn it
   on." instead of an error.
 * **Idle power-off:** the VM powers itself off after **60 minutes** with no
@@ -375,7 +375,15 @@ at every check, so no restart is needed.
    are ignored, and order only matters if you ticked it. If you change a
    practical database's data or edit the worksheet during class, press
    **Re-check answers** (editing the running worksheet re-checks on its own).
-4. **End of class.** Press **End practical** (no more answers are accepted),
+4. **Period over, practical not finished?** Press **Pause practical**
+   instead of ending it. Students keep their answers, their place in the
+   worksheet and their workspace tables, but cannot check, submit or reset
+   until you press **Resume practical**, the next day or later; the VM can
+   be powered off in between. A student who closes the tab finds their last
+   query for the open SELECT question back in the SQL box. Only the teacher
+   can pause or resume, and a paused practical keeps its class: end it to
+   start a different one.
+5. **End of class.** Press **End practical** (no more answers are accepted),
    then **Download CSV**: one row per student of the class with queries run, errors,
    first and last query time, 1/0 per question (blank if not submitted) and
    the total. Past practicals stay in the **Show** list.
