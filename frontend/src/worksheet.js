@@ -14,7 +14,11 @@
 import { api, ApiError } from './api.js';
 import { renderFailure } from './render.js';
 
-const POLL_MS = 60000;
+// How often the page checks for a practical by itself. Live updates
+// (live.js) normally say at once when it changes; without them the page
+// checks every 10 s so a started practical shows within seconds.
+const POLL_FAST_MS = 10000;
+const POLL_SLOW_MS = 60000;
 
 const VERDICTS = {
   correct: { mark: '✓', label: 'Correct', className: 'verdict-correct' },
@@ -59,9 +63,15 @@ export function createWorksheet({
   onQuestionDatabase,
   onWorkspaceReset,
   onSessionEnded,
+  onPracticalChanged,
 }) {
   let timer = null;
+  let pollMs = POLL_FAST_MS;
   let data = { practical: null, questions: [] };
+  // The last answer as text, to skip redrawing when nothing changed, and
+  // what the practical looked like, to tell the console when it changed.
+  let lastText = '';
+  let lastShape = '';
   let selectedId = null;
   // What the student typed for each question, kept while they move between
   // questions in the same box.
@@ -218,7 +228,7 @@ export function createWorksheet({
       output.prepend(block);
       checked = null;
       onWorkspaceReset(result.database);
-      await refresh();
+      await refresh({ force: true });
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         stop();
@@ -226,7 +236,7 @@ export function createWorksheet({
         return;
       }
       output.prepend(renderFailure('', error.message));
-      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) await refresh();
+      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) await refresh({ force: true });
     } finally {
       button.disabled = false;
       updateSubmit();
@@ -266,7 +276,22 @@ export function createWorksheet({
     focusEditor();
   }
 
-  function apply(next) {
+  // Which practical runs, whether it is paused and which databases its
+  // questions use. A change means the Database list may be out of date.
+  function shape(next) {
+    if (!next.practical) return '';
+    return JSON.stringify([next.practical.id, Boolean(next.practical.paused), next.questions.map((q) => q.database ?? null)]);
+  }
+
+  // force: redraw even if nothing changed (after the student's own action).
+  function apply(next, { force = false } = {}) {
+    const text = JSON.stringify(next);
+    if (text === lastText && !force) return;
+    lastText = text;
+    const nextShape = shape(next);
+    const practicalChanged = nextShape !== lastShape;
+    lastShape = nextShape;
+    if (practicalChanged) onPracticalChanged?.();
     data = next;
     const current = selected();
     if (current && !current.locked) {
@@ -284,9 +309,9 @@ export function createWorksheet({
     select(fallback.id, { keepText: selectedId === null && getSql().trim() !== '' });
   }
 
-  async function refresh() {
+  async function refresh({ force = false } = {}) {
     try {
-      apply(await api('/api/worksheet'));
+      apply(await api('/api/worksheet'), { force });
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         stop();
@@ -352,7 +377,7 @@ export function createWorksheet({
       }
       output.prepend(renderFailure(sql, error.message));
       // The practical may have ended or the worksheet changed.
-      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) await refresh();
+      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) await refresh({ force: true });
     } finally {
       submitting = false;
       submitButton.disabled = false;
@@ -368,23 +393,52 @@ export function createWorksheet({
     if (document.visibilityState === 'visible') refresh();
   }
 
+  function schedule() {
+    if (timer) clearInterval(timer);
+    timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refresh();
+    }, pollMs);
+  }
+
   function start() {
     stop();
     refresh();
-    timer = setInterval(() => {
-      if (document.visibilityState === 'visible') refresh();
-    }, POLL_MS);
+    schedule();
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', refresh);
+  }
+
+  // Live updates connected: poll rarely, as a safety net. Disconnected:
+  // poll often.
+  function setLive(connected) {
+    const next = connected ? POLL_SLOW_MS : POLL_FAST_MS;
+    if (next === pollMs) return;
+    pollMs = next;
+    if (timer) schedule();
   }
 
   function stop() {
     if (timer) clearInterval(timer);
     timer = null;
     document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('online', refresh);
+    lastText = '';
+    lastShape = '';
     data = { practical: null, questions: [] };
     drafts.clear();
     render();
   }
 
-  return { start, stop, refresh, activeQuestion, runChecked, textChanged };
+  return {
+    start,
+    stop,
+    // After the console's own action: always redraw.
+    refresh: () => refresh({ force: true }),
+    // A timer or a live hint: redraw only if something changed.
+    poll: () => refresh(),
+    setLive,
+    activeQuestion,
+    runChecked,
+    textChanged,
+  };
 }

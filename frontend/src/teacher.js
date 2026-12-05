@@ -1,8 +1,9 @@
 import './styles.css';
-import { api, ApiError } from './api.js';
+import { api, API_BASE, ApiError } from './api.js';
 import { fillDatabaseSelect } from './database-picker.js';
 import { createEditor, showModifierKeys } from './editor.js';
 import { createHistory } from './history.js';
+import { connectLive } from './live.js';
 import { setupTabs } from './teacher-tabs.js';
 import { renderFailure, renderRun } from './render.js';
 import { createPowerControl } from './teacher-power.js';
@@ -28,6 +29,11 @@ let classFilter = '';
 let editingStudent = null;
 // Storage above this many bytes is shown in red.
 let quotaBytes = Infinity;
+// The live-update socket while the panel is open (live.js), and the timer
+// that reloads the open list when live updates are not connected.
+let live = null;
+let fallbackTimer = null;
+const FALLBACK_POLL_MS = 30000;
 // The login form's Turnstile widget, rendered the first time the form shows.
 let humanCheck = null;
 let humanCheckLoading = false;
@@ -44,6 +50,7 @@ function setStatus(id, message, kind = '') {
 }
 
 function showLogin(message) {
+  stopLive();
   progress.stop();
   power.setLoggedIn(false);
   editor = null;
@@ -268,7 +275,9 @@ function renderStudentRows() {
   }
 }
 
-function renderStudents(data) {
+// quiet: a reload the teacher did not ask for, so a student being edited
+// keeps what the teacher has typed.
+function renderStudents(data, { quiet = false } = {}) {
   students = data.students;
   classes = data.classes;
   quotaBytes = data.quotaBytes;
@@ -279,17 +288,18 @@ function renderStudents(data) {
   progress.classesChanged();
   if (editingStudent) {
     const fresh = students.find((s) => s.studentId === editingStudent.studentId);
-    if (fresh) fillStudentEditor(fresh);
-    else closeStudentEditor();
+    if (!fresh) closeStudentEditor();
+    else if (quiet) editingStudent = fresh;
+    else fillStudentEditor(fresh);
   }
 }
 
-async function loadStudents() {
-  setStatus('students-status', 'Loading…');
+async function loadStudents({ quiet = false } = {}) {
+  if (!quiet) setStatus('students-status', 'Loading…');
   const data = await guarded('students-status', () => api('/api/teacher/students'));
   if (!data) return;
-  renderStudents(data);
-  setStatus('students-status', '');
+  renderStudents(data, { quiet });
+  if (!quiet) setStatus('students-status', '');
 }
 
 async function addClass() {
@@ -505,15 +515,58 @@ function renderPracticals(databases) {
   }
 }
 
-async function loadPracticals() {
-  setStatus('practicals-status', 'Loading…');
+async function loadPracticals({ quiet = false } = {}) {
+  if (!quiet) setStatus('practicals-status', 'Loading…');
   const data = await guarded('practicals-status', () => api('/api/teacher/practicals'));
   if (!data) return;
   renderPracticals(data.databases);
   practicalNames = data.databases.map((d) => d.name);
   setDatabase(currentDatabase);
   progress.practicalsChanged();
-  setStatus('practicals-status', '');
+  if (!quiet) setStatus('practicals-status', '');
+}
+
+// ------------------------------------------------------------ live updates
+
+function onHint(topic) {
+  if (views.panel.hidden) return;
+  if (topic === 'students') loadStudents({ quiet: true });
+  else if (topic === 'practicals') loadPracticals({ quiet: true });
+  else if (topic === 'power') power.refresh();
+  else progress.hint(topic);
+}
+
+async function reloadPanel() {
+  if (views.panel.hidden) return;
+  await Promise.all([loadStudents({ quiet: true }), loadPracticals({ quiet: true })]);
+  await progress.reloadAll();
+}
+
+function startLive() {
+  stopLive();
+  live = connectLive({
+    base: API_BASE,
+    role: 'teacher',
+    onHint,
+    onReconnect: reloadPanel,
+    onStateChange: (connected) => progress.setLive(connected),
+    onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
+  });
+  // Without live updates, the open Students or Practicals list reloads
+  // every 30 s so new logins and new practical databases still show.
+  fallbackTimer = setInterval(() => {
+    if (live?.connected() || views.panel.hidden || document.visibilityState !== 'visible') return;
+    const tab = tabs.current();
+    if (tab === 'students') loadStudents({ quiet: true });
+    if (tab === 'practicals') loadPracticals({ quiet: true });
+  }, FALLBACK_POLL_MS);
+}
+
+function stopLive() {
+  live?.close();
+  live = null;
+  clearInterval(fallbackTimer);
+  fallbackTimer = null;
 }
 
 async function runSql(sql) {
@@ -565,6 +618,7 @@ async function openPanel(me) {
   $('my-ip').textContent = currentIp ? `This computer's public IP right now: ${currentIp}` : '';
   show('panel');
   startEditor();
+  startLive();
   await Promise.all([loadSettings(), loadStudents(), loadPracticals()]);
   await progress.load();
 }
@@ -572,7 +626,7 @@ async function openPanel(me) {
 // Opening a tab reloads what it shows, so lists are current after switching.
 // The panel's first load (openPanel) happens before any switch.
 let panelLoaded = false;
-setupTabs({
+const tabs = setupTabs({
   nav: $('tabs'),
   panel: $('panel-view'),
   onChange: (tab) => {

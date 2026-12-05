@@ -17,6 +17,10 @@ describe('activity recorder', () => {
     const recorder = createActivityRecorder({ file, now: () => Date.parse('2026-11-26T10:00:00Z') });
     recorder.record('student/worksheet');
     recorder.record('teacher/session/overview');
+    // The teacher page reloads these lists by itself when they change.
+    recorder.record('teacher/students');
+    recorder.record('teacher/practicals');
+    recorder.record('teacher/worksheets');
     await settle();
     assert.equal(await exists(file), false);
     recorder.record('student/query');
