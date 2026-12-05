@@ -111,6 +111,22 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   a preview with the problems in each row; the good rows are added to the
   worksheet, and saving it runs every answer query as usual. A JSON file is a
   list of objects with the same keys, or `{ "title": ..., "questions": [...] }`.
+* **Live updates.** Pages change by themselves, without a reload: students
+  see a practical start, pause, resume or end within a second or two, new
+  practical databases appear in their Database list, and a name or class the
+  teacher changes shows in their header. The teacher's class view updates as
+  students submit, and the Students list shows new logins. Every open page
+  holds one WebSocket to a Cloudflare Durable Object (`LiveHub`,
+  [`worker/src/live.ts`](worker/src/live.ts)). After a change the Worker sends
+  the pages that care a hint such as `{"topics":["worksheet"]}`; the page then
+  reloads that part through the normal API, so the socket carries no data and
+  every permission is still checked by the gateway. The hub runs at the edge,
+  so it works while the VM is off. Without the socket (a network that blocks
+  WebSockets), pages poll instead: the student page every 10 s, the open
+  teacher list every 30 s, the class view every 15 s. A student who sees "the
+  lab server is switched off" is let in by themselves once the teacher powers
+  it on. Reloads that pages make by themselves do not count as activity for
+  the idle power-off.
 * **The browser never talks to MySQL**, and MySQL does not listen on any
   network port. The VM has no inbound ports except SSH through Google IAP.
 
@@ -145,7 +161,7 @@ rate limited, so it needs no slow hash and works while the VM is off.
 | Path | What it is |
 | --- | --- |
 | [`frontend/`](frontend) | Student console (`index.html`) and teacher page (`teacher.html`); Vite + CodeMirror 6 |
-| [`worker/`](worker) | Cloudflare Worker: sessions, origin checks, signs requests to the gateway |
+| [`worker/`](worker) | Cloudflare Worker: sessions, origin checks, signs requests to the gateway, live updates (`LiveHub` Durable Object) |
 | [`gateway/`](gateway) | Node.js query gateway that runs on the VM; tests against a real MySQL |
 | [`docs/examples/prac_school.sql`](docs/examples/prac_school.sql) | Sample practical database (`STUDENT`, `EMP`, `DEPT`) to paste into the teacher page |
 | [`infra/gcp/create-vm.sh`](infra/gcp/create-vm.sh) | Creates the GCP VM, firewall rule and snapshot schedule |

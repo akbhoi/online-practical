@@ -45,3 +45,14 @@ namespace_id = "4711"
 
 [observability]
 enabled = true
+
+# Live updates (src/live.ts): one Durable Object holds a WebSocket for every
+# open student and teacher page and tells them when to reload. SQLite-backed,
+# so it also runs on the Workers Free plan.
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "LiveHub"
+
+[[migrations]]
+tag = "v1-live-hub"
+new_sqlite_classes = ["LiveHub"]

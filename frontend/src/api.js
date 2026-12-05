@@ -2,7 +2,7 @@
 // Session cookies are HttpOnly, so the browser sends them and scripts never
 // see them.
 
-const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '');
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '');
 
 if (!API_BASE) {
   throw new Error('VITE_API_BASE is not set; the console cannot find its API.');

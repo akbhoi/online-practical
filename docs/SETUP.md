@@ -129,7 +129,10 @@ $ npx wrangler deploy
 ```
 
 `wrangler deploy` creates the DNS record for `sql-api.example.com` because the
-route is a custom domain. The Worker runs on the free plan: it does no
+route is a custom domain. It also creates the `LiveHub` Durable Object that
+sends live updates to open pages (the `[[migrations]]` block in
+`wrangler.toml`); there is nothing to set up for it. It is SQLite-backed, so
+it works on the Workers Free plan too. The Worker runs on the free plan: it does no
 password hashing (student passwords are checked on the VM), so each request
 uses well under the free plan's 10 ms CPU limit.
 
@@ -364,8 +367,8 @@ at every check, so no restart is needed.
    latest answer counts and submits are counted as attempts. Questions open **in order**: question 2 stays locked
    (its text hidden) until question 1 is correct, and so on. The gateway
    enforces this, not just the page.
-3. **During class.** The table under the session refreshes every 15 seconds:
-   queries run, errors, the last query, and a status (*Not started*,
+3. **During class.** The table under the session updates live as students work
+   (every 15 seconds if live updates cannot connect): queries run, errors, the last query, and a status (*Not started*,
    *Working*, *Idle n min* after 10 quiet minutes, *Stuck* after 3 errors in a
    row). Each question column shows ✓ correct, ✗ wrong result, ! error or ·
    not submitted. Click a student to see each answer with the reason it was
@@ -445,6 +448,13 @@ for current Mumbai rates. As a rough guide for running all month:
 * External IPv4 address on a running VM: about US$3.65 per month.
 * Cloudflare Pages, Workers (free plan, 100,000 requests a day), Tunnel and
   Access (free for up to 50 users): US$0.
+* Live updates: each open page makes one Durable Object request when it
+  connects, and one per change it is told about; idle sockets cost nothing
+  (WebSocket Hibernation). Each student query, check and submit also sends
+  one hint to the teacher page. A class of 40 stays far inside the free
+  plan's 100,000 Durable Object requests a day, and on the paid plan within
+  the 1 million a month it includes
+  ([pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)).
 
 With power control (step 8) the VM runs only between the teacher pressing
 **Power on** and the next power-off (button, 60 idle minutes, or 4:30 PM

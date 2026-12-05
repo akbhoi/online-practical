@@ -1,8 +1,9 @@
 import './styles.css';
-import { api, ApiError } from './api.js';
+import { api, API_BASE, ApiError } from './api.js';
 import { changesDatabases, fillDatabaseSelect } from './database-picker.js';
 import { createEditor, showModifierKeys } from './editor.js';
 import { createHistory } from './history.js';
+import { connectLive } from './live.js';
 import { renderFailure, renderRun } from './render.js';
 import { createWorksheet, looksLikeSelect, verdictLine } from './worksheet.js';
 
@@ -42,7 +43,23 @@ const worksheet = createWorksheet({
     loadDatabases();
   },
   onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
+  // A practical started, ended, paused or resumed: its databases and the
+  // student's class may have changed too.
+  onPracticalChanged: () => {
+    if (!views.console.hidden) {
+      loadDatabases({ quiet: true });
+      reloadProfile();
+    }
+  },
 });
+// The live-update socket while the console is open, and the timer that
+// watches for the lab server to come on while the login page says it is off.
+let live = null;
+let labWatch = null;
+const LAB_WATCH_MS = 20000;
+// Spread a class's reloads over this long after a hint, so 40 pages do not
+// hit the lab server in the same instant.
+const HINT_SPREAD_MS = 1500;
 let running = false;
 // Database the next query runs in (null: none selected) and the lists the
 // picker offers.
@@ -72,7 +89,8 @@ function setDatabase(database) {
   );
 }
 
-async function loadDatabases() {
+// quiet: a reload the student did not ask for; a failure is only logged.
+async function loadDatabases({ quiet = false } = {}) {
   refreshDatabases.disabled = true;
   try {
     databases = await api('/api/databases');
@@ -80,6 +98,10 @@ async function loadDatabases() {
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       showLogin('Your session has ended. Please log in again.');
+      return;
+    }
+    if (quiet) {
+      console.error('Could not reload the list of databases', error);
       return;
     }
     output.prepend(renderFailure('', `Could not load the list of databases: ${error.message}`));
@@ -101,7 +123,98 @@ function startSession(me) {
   document.getElementById('full-name').focus();
 }
 
+function showProfile(me) {
+  const username = me.username ?? me.roll;
+  whoRoll.textContent = [me.name, me.className, username].filter(Boolean).join(' · ');
+  whoRoll.title = `Username ${username}`;
+}
+
+// The teacher renamed the student, moved them to another class, changed
+// their login or deleted them. A changed login or a deleted account answers
+// 401, which ends the session.
+async function reloadProfile() {
+  try {
+    const me = await api('/api/me');
+    if (!views.console.hidden) showProfile(me);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      showLogin('Your teacher changed your login. Please log in again.');
+      return;
+    }
+    console.error('Could not reload your details', error);
+  }
+}
+
+function spread(fn) {
+  setTimeout(fn, Math.random() * HINT_SPREAD_MS);
+}
+
+function onHint(topic) {
+  if (views.console.hidden) return;
+  if (topic === 'worksheet') spread(() => worksheet.poll());
+  else if (topic === 'databases') spread(() => loadDatabases({ quiet: true }));
+  else if (topic === 'profile') spread(reloadProfile);
+  else if (topic === 'power') spread(reloadAll);
+}
+
+function reloadAll() {
+  if (views.console.hidden) return;
+  worksheet.poll();
+  loadDatabases({ quiet: true });
+  reloadProfile();
+}
+
+function startLive() {
+  live?.close();
+  live = connectLive({
+    base: API_BASE,
+    role: 'student',
+    onHint,
+    onReconnect: () => spread(reloadAll),
+    onStateChange: (connected) => worksheet.setLive(connected),
+    onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
+  });
+}
+
+function stopLabWatch() {
+  clearInterval(labWatch);
+  labWatch = null;
+}
+
+// The login page said the lab server is off or starting. Check every 20 s
+// and open the console (or say "log in now") once it is up, so nobody has
+// to keep reloading.
+function watchForLab() {
+  if (labWatch) return;
+  labWatch = setInterval(async () => {
+    if (document.visibilityState !== 'visible') return;
+    let status;
+    try {
+      status = await api('/api/power/status');
+    } catch (error) {
+      console.error('Could not check whether the lab server is on', error);
+      return;
+    }
+    if (status.configured && status.state !== 'ready') {
+      if (status.state === 'starting') {
+        loginError.textContent = 'The lab server is starting. This page opens by itself when it is ready.';
+        loginError.hidden = false;
+      }
+      return;
+    }
+    stopLabWatch();
+    await init({ labJustCameOn: true });
+  }, LAB_WATCH_MS);
+}
+
+function isLabDown(error) {
+  return error instanceof ApiError && (error.code === 'lab_off' || error.code === 'lab_starting');
+}
+
 function showLogin(message) {
+  live?.close();
+  live = null;
+  stopLabWatch();
   worksheet.stop();
   editor = null;
   output.replaceChildren();
@@ -113,9 +226,8 @@ function showLogin(message) {
 }
 
 function startConsole(me) {
-  const username = me.username ?? me.roll;
-  whoRoll.textContent = [me.name, me.className, username].filter(Boolean).join(' · ');
-  whoRoll.title = `Username ${username}`;
+  stopLabWatch();
+  showProfile(me);
   databases = { own: [me.database], practical: [] };
   setDatabase(me.database);
   history = createHistory(me.roll);
@@ -130,6 +242,7 @@ function startConsole(me) {
   editor.focus();
   loadDatabases();
   worksheet.start();
+  startLive();
 }
 
 // A SELECT for the open practical question, in that question's database, is
@@ -232,8 +345,9 @@ loginForm.addEventListener('submit', async (event) => {
     document.getElementById('password').value = '';
     startSession(me);
   } catch (error) {
-    loginError.textContent = error.message;
+    loginError.textContent = isLabDown(error) ? `${error.message} This page tells you when it is on.` : error.message;
     loginError.hidden = false;
+    if (isLabDown(error)) watchForLab();
   } finally {
     loginSubmit.disabled = false;
   }
@@ -294,11 +408,20 @@ for (const example of document.querySelectorAll('.example')) {
   });
 }
 
-async function init() {
+async function init({ labJustCameOn = false } = {}) {
   try {
     startSession(await api('/api/me'));
   } catch (error) {
-    showLogin(error instanceof ApiError && error.status === 401 ? undefined : error.message);
+    if (error instanceof ApiError && error.status === 401) {
+      showLogin(labJustCameOn ? 'The lab server is on. Log in to start.' : undefined);
+      return;
+    }
+    if (isLabDown(error)) {
+      showLogin(`${error.message} This page opens by itself when it is on.`);
+      watchForLab();
+      return;
+    }
+    showLogin(error.message);
   }
 }
 

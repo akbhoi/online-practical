@@ -3,9 +3,14 @@
 // history storage settings. Every value is inserted with textContent.
 
 import { api } from './api.js';
+import { throttle } from './live.js';
 import { createQuestionImport } from './question-import.js';
 
+// The live class view reloads by itself: at once (at most every 3 s) when
+// live updates say a student did something, otherwise on this timer.
 const POLL_MS = 15000;
+const POLL_LIVE_MS = 60000;
+const PROGRESS_THROTTLE_MS = 3000;
 const STUCK_ERRORS = 3;
 const IDLE_MINUTES = 10;
 
@@ -86,6 +91,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
   let selectedSessionId = null;
   let worksheets = [];
   let pollTimer = null;
+  let liveConnected = false;
   let detailStudentId = null;
   let editing = null; // { id, title, questions: [...] } while the editor is open
 
@@ -207,7 +213,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     if (!started) return;
     $('session-title').value = '';
     selectedSessionId = started.id;
-    setStatus('session-status', `Practical started for ${classLabel(started)}. Its students see the worksheet within a minute.`, 'good');
+    setStatus('session-status', `Practical started for ${classLabel(started)}. Its students see the worksheet within seconds.`, 'good');
     await loadSessions();
   }
 
@@ -227,7 +233,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
       'session-status',
       pause
         ? `Practical paused for ${classLabel(running)}. Resume it when the class is back; students carry on where they stopped.`
-        : `Practical resumed for ${classLabel(running)}. Students can carry on within a minute.`,
+        : `Practical resumed for ${classLabel(running)}. Students can carry on within seconds.`,
       'good',
     );
     await loadSessions();
@@ -384,7 +390,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     $('question-list-box').hidden = data.questions.length === 0;
     $('overview-summary').textContent = `${counts.started} of ${data.students.length} students have started${
       counts.stuck > 0 ? ` · ${counts.stuck} may be stuck` : ''
-    }${running ? ` · refreshes every ${POLL_MS / 1000} s` : data.session.paused ? ' · paused' : ' · ended'}`;
+    }${running ? (liveConnected ? ' · updates live' : ` · refreshes every ${POLL_MS / 1000} s`) : data.session.paused ? ' · paused' : ' · ended'}`;
   }
 
   async function loadOverview() {
@@ -405,10 +411,19 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     if (runningSessions.some((s) => s.id === selectedSessionId)) {
       // Only while the page and the Practical session tab are on screen.
       pollTimer = setInterval(() => {
-        if (document.visibilityState === 'visible' && !$('session-view').closest('[data-tab]')?.hidden) loadOverview();
-      }, POLL_MS);
+        if (overviewOnScreen()) loadOverview();
+      }, liveConnected ? POLL_LIVE_MS : POLL_MS);
     }
   }
+
+  function overviewOnScreen() {
+    return document.visibilityState === 'visible' && !$('session-view').hidden && !$('session-view').closest('[data-tab]')?.hidden;
+  }
+
+  // Many students submitting at once cause one reload every 3 s at most.
+  const progressChanged = throttle(() => {
+    if (overviewOnScreen()) loadOverview();
+  }, PROGRESS_THROTTLE_MS);
 
   // ------------------------------------------------------ student detail
 
@@ -827,6 +842,24 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     stop() {
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = null;
+    },
+    // A live-update hint (live.js) for this panel.
+    hint(topic) {
+      if (topic === 'sessions') loadSessions();
+      else if (topic === 'progress') progressChanged();
+      else if (topic === 'worksheets') loadWorksheets();
+      else if (topic === 'history' && document.activeElement !== $('history-days')) loadHistoryStats();
+    },
+    // Live updates (dis)connected: poll the class view less (more) often.
+    setLive(connected) {
+      if (connected === liveConnected) return;
+      liveConnected = connected;
+      schedulePolling();
+    },
+    // Live updates came back after a gap: hints may have been missed.
+    async reloadAll() {
+      await loadWorksheets();
+      await loadSessions();
     },
     // The classes changed: refresh the class choice for a new practical.
     classesChanged() {

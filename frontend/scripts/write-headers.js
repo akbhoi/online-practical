@@ -11,8 +11,13 @@ if (!apiBase) {
   process.exit(1);
 }
 let apiOrigin;
+let liveOrigin;
 try {
-  apiOrigin = new URL(apiBase).origin;
+  const url = new URL(apiBase);
+  apiOrigin = url.origin;
+  // Live updates (src/live.js) use a WebSocket to the same host. Older
+  // browsers do not treat https: in connect-src as covering wss:.
+  liveOrigin = `${url.protocol === 'http:' ? 'ws:' : 'wss:'}//${url.host}`;
 } catch {
   console.error(`VITE_API_BASE is not a valid URL: ${apiBase}`);
   process.exit(1);
@@ -31,7 +36,7 @@ const csp = [
   // CodeMirror injects its own <style> elements.
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
-  `connect-src 'self' ${apiOrigin} https://cloudflareinsights.com`,
+  `connect-src 'self' ${apiOrigin} ${liveOrigin} https://cloudflareinsights.com`,
   "base-uri 'none'",
   "form-action 'self'",
   "frame-ancestors 'none'",

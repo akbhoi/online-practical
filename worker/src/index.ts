@@ -1,5 +1,6 @@
 import { callGateway, GatewayError, gatewayHealthy, type GatewayEnv } from './gateway';
 import { verifyTurnstile, type TurnstileEnv } from './turnstile';
+import { openLiveSocket, publishHints, type Hint, type LiveEnv } from './live';
 import {
   PowerError,
   powerConfigured,
@@ -23,7 +24,9 @@ import {
   type StudentSession,
 } from './session';
 
-export interface Env extends GatewayEnv, PowerEnv, TurnstileEnv {
+export { LiveHub } from './live';
+
+export interface Env extends GatewayEnv, PowerEnv, TurnstileEnv, LiveEnv {
   /** Exact origin of the console front end, e.g. https://sql.example.com */
   ALLOWED_ORIGIN: string;
   /** At least 32 random characters; signs session cookies. */
@@ -168,7 +171,7 @@ function expiry(role: Role): number {
   return Math.floor(Date.now() / 1000) + SESSION_SECONDS[role];
 }
 
-type Handler = (request: Request, env: Env) => Promise<Response>;
+type Handler = (request: Request, env: Env, ctx: ExecutionContext) => Promise<Response>;
 
 interface PowerStatus {
   configured: boolean;
@@ -268,6 +271,30 @@ function teacherRoute(gatewayPath: string, fields: string[] = []): Handler {
 }
 
 const routes: Record<string, Handler> = {
+  // The live-update socket (live.ts). Browsers always send Origin with a
+  // WebSocket and CORS does not cover sockets, so the origin must match
+  // exactly; the cookie says who is connecting. A page holding both cookies
+  // (one browser used as teacher and student) asks for the role it wants.
+  'GET /api/live': async (request, env) => {
+    if (request.headers.get('origin') !== env.ALLOWED_ORIGIN) {
+      throw new HttpError(403, 'Live updates must come from the console page');
+    }
+    if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
+      throw new HttpError(426, 'Live updates need a WebSocket');
+    }
+    const role = new URL(request.url).searchParams.get('role');
+    if (role !== 'teacher' && role !== 'student') throw new HttpError(400, 'role must be teacher or student');
+    const session = role === 'teacher'
+      ? await requireSession(request, env, 'teacher')
+      : await requireSession(request, env, 'student');
+    const identity = session.role === 'teacher'
+      ? { role: 'teacher' as const, exp: session.exp }
+      : { role: 'student' as const, studentId: session.studentId, exp: session.exp };
+    const response = await openLiveSocket(env, request, identity);
+    if (!response) throw new HttpError(503, 'Live updates are not set up on this console.');
+    return response;
+  },
+
   // Public: shows the VM's state on the login pages. Reveals nothing else.
   'GET /api/power/status': async (_request, env) => json(env, 200, await powerStatus(env)),
 
@@ -492,8 +519,121 @@ const routes: Record<string, Handler> = {
   'POST /api/teacher/history/clear': teacherRoute('/v1/teacher/history/clear', ['confirm']),
 };
 
+// What changed after a successful call, and who should hear about it
+// (live.ts). Topics name the part of a page to reload:
+//   student page: worksheet, databases, profile (name, class, login), power
+//   teacher page: students, practicals, worksheets, sessions, progress,
+//                 history, power
+// Every student gets practical hints, not only the practical's class: the
+// Worker does not know classes, and a reload that finds nothing new is cheap.
+interface HintSource {
+  body: Record<string, unknown>;
+  /** The student making the call, for student routes. */
+  studentId: string | null;
+}
+
+const STUDENT_PROGRESS: Hint[] = [{ to: 'teacher', topics: ['progress'] }];
+const PRACTICAL_CHANGED: Hint[] = [
+  { to: 'students', topics: ['worksheet', 'databases'] },
+  { to: 'teacher', topics: ['sessions'] },
+];
+// CREATE or DROP DATABASE changes the list students pick from; other
+// teacher SQL only changes the teacher's own list of tables.
+const CHANGES_DATABASE_LIST = /\b(create|drop)\s+(database|schema)\b/i;
+
+function aboutStudent(body: Record<string, unknown>, topics: string[]): Hint[] {
+  // Teacher routes name a student by studentId, or by roll on older pages.
+  if (typeof body.studentId === 'string' && body.studentId !== '') return [{ to: { student: body.studentId }, topics }];
+  return [{ to: 'students', topics }];
+}
+
+const routeHints: Record<string, (source: HintSource) => Hint[]> = {
+  'POST /api/login': () => [{ to: 'teacher', topics: ['students'] }],
+  'POST /api/name': () => [{ to: 'teacher', topics: ['students', 'progress'] }],
+  'POST /api/query': () => STUDENT_PROGRESS,
+  'POST /api/check': () => STUDENT_PROGRESS,
+  'POST /api/submit': () => STUDENT_PROGRESS,
+  'POST /api/workspace/reset': ({ studentId }) => [
+    ...STUDENT_PROGRESS,
+    // The student's other tabs.
+    ...(studentId ? [{ to: { student: studentId }, topics: ['databases'] }] : []),
+  ],
+  'POST /api/teacher/power/start': () => [{ to: 'everyone', topics: ['power'] }],
+  'POST /api/teacher/power/stop': () => [{ to: 'everyone', topics: ['power'] }],
+  'POST /api/teacher/import': () => [
+    { to: 'teacher', topics: ['students'] },
+    { to: 'students', topics: ['profile'] },
+  ],
+  'POST /api/teacher/reset': ({ body }) => [
+    ...(body.all === true
+      ? [{ to: 'students' as const, topics: ['databases', 'worksheet'] }]
+      : aboutStudent(body, ['databases', 'worksheet'])),
+    { to: 'teacher', topics: ['students', 'progress'] },
+  ],
+  'POST /api/teacher/delete': ({ body }) => [
+    ...aboutStudent(body, ['profile']),
+    { to: 'teacher', topics: ['students', 'progress'] },
+  ],
+  'POST /api/teacher/student/update': ({ body }) => [
+    ...aboutStudent(body, ['profile', 'worksheet', 'databases']),
+    { to: 'teacher', topics: ['students', 'progress'] },
+  ],
+  'POST /api/teacher/class/save': () => [
+    { to: 'teacher', topics: ['students'] },
+    { to: 'students', topics: ['profile'] },
+  ],
+  'POST /api/teacher/class/delete': () => [
+    { to: 'teacher', topics: ['students'] },
+    { to: 'students', topics: ['profile'] },
+  ],
+  'POST /api/teacher/query': ({ body }) => [
+    { to: 'teacher', topics: ['practicals'] },
+    ...(typeof body.sql === 'string' && CHANGES_DATABASE_LIST.test(body.sql)
+      ? [{ to: 'students' as const, topics: ['databases'] }]
+      : []),
+  ],
+  // A running practical picks up an edited worksheet straight away.
+  'POST /api/teacher/worksheet/save': () => [
+    { to: 'teacher', topics: ['worksheets', 'sessions'] },
+    { to: 'students', topics: ['worksheet'] },
+  ],
+  'POST /api/teacher/worksheet/delete': () => [{ to: 'teacher', topics: ['worksheets'] }],
+  'POST /api/teacher/session/start': () => PRACTICAL_CHANGED,
+  'POST /api/teacher/session/end': () => PRACTICAL_CHANGED,
+  'POST /api/teacher/session/pause': () => PRACTICAL_CHANGED,
+  'POST /api/teacher/session/resume': () => PRACTICAL_CHANGED,
+  'POST /api/teacher/session/recheck': () => [
+    { to: 'students', topics: ['worksheet'] },
+    { to: 'teacher', topics: ['progress'] },
+  ],
+  'POST /api/teacher/history/retention': () => [{ to: 'teacher', topics: ['history'] }],
+  'POST /api/teacher/history/clear': () => [{ to: 'teacher', topics: ['history', 'progress'] }],
+};
+
+// Reads the call's body and caller again after it succeeded, to work out its
+// hints. The body was already validated by the route, so a parse failure
+// here only means no hints.
+async function hintsAfter(key: string, copy: Request, env: Env): Promise<Hint[]> {
+  const make = routeHints[key];
+  if (!make) return [];
+  let body: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(await copy.text());
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+  } catch {
+    // Not JSON: hints that need the body fall back to their broad form.
+  }
+  let studentId: string | null = null;
+  if (!key.startsWith('POST /api/teacher/')) {
+    const token = readCookie(copy, COOKIE_NAMES.student);
+    const session = token ? await readSessionToken(env.SESSION_SECRET, token, 'student') : null;
+    if (session?.role === 'student') studentId = session.studentId;
+  }
+  return make({ body, studentId });
+}
+
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     try {
       checkConfig(env);
@@ -509,9 +649,21 @@ export default {
       if (origin !== null && origin !== env.ALLOWED_ORIGIN) {
         throw new HttpError(403, 'Requests must come from the console page');
       }
-      const handler = routes[`${request.method} ${url.pathname}`];
+      const key = `${request.method} ${url.pathname}`;
+      const handler = routes[key];
       if (!handler) throw new HttpError(404, 'Not found');
-      return await handler(request, env);
+      // The handler reads the body, so keep a copy for the hints.
+      const copy = key in routeHints ? request.clone() : null;
+      const response = await handler(request, env, ctx);
+      if (copy && response.ok) {
+        ctx.waitUntil(
+          hintsAfter(key, copy, env).then(
+            (hints) => publishHints(env, hints),
+            (error: unknown) => console.error(`Could not work out live hints for ${key}`, error),
+          ),
+        );
+      }
+      return response;
     } catch (error) {
       if (error instanceof GatewayError) {
         const payload: Record<string, unknown> = { error: error.message };
@@ -534,7 +686,9 @@ export default {
       if (error instanceof HttpError) {
         const headers: Record<string, string> = {};
         if (error.status === 401) {
-          headers['set-cookie'] = clearedCookie(url.pathname.startsWith('/api/teacher/') ? 'teacher' : 'student');
+          const teacher = url.pathname.startsWith('/api/teacher/') ||
+            (url.pathname === '/api/live' && url.searchParams.get('role') === 'teacher');
+          headers['set-cookie'] = clearedCookie(teacher ? 'teacher' : 'student');
         }
         const payload: Record<string, unknown> = { error: error.message };
         if (error.code) payload.code = error.code;
