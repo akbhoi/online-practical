@@ -80,7 +80,7 @@ export function createWorksheet({
 
   function updateSubmit() {
     const question = selected();
-    const ready = Boolean(question && checked && checked.questionId === question.id && checked.sql === getSql());
+    const ready = Boolean(question && !data.practical?.paused && checked && checked.questionId === question.id && checked.sql === getSql());
     submitButton.hidden = !ready;
     if (ready) {
       submitButton.textContent =
@@ -97,6 +97,7 @@ export function createWorksheet({
     const done = data.questions.filter((q) => q.status === 'correct').length;
     const head = el('div', 'rail-head');
     head.append(el('span', 'rail-title', data.practical.title));
+    if (data.practical.paused) head.append(el('span', 'badge badge-paused', '⏸ Paused by your teacher'));
     const meter = el('div', 'meter');
     meter.setAttribute('role', 'progressbar');
     meter.setAttribute('aria-valuemin', '0');
@@ -162,6 +163,15 @@ export function createWorksheet({
     if (question.status === 'correct') top.append(el('span', 'badge badge-done', '✓ Completed'));
     card.append(top);
     card.append(el('p', 'question-prompt', question.prompt));
+    if (data.practical.paused) {
+      card.append(
+        el(
+          'p',
+          'paused-note',
+          'Your teacher has paused this practical. Your answers and tables are saved, so you carry on from here when your teacher resumes it.',
+        ),
+      );
+    }
 
     if (question.status === 'correct' && question.answer) {
       const answer = el('div', 'your-answer');
@@ -186,6 +196,7 @@ export function createWorksheet({
         ),
       );
       if (question.workspaceProblem) card.append(el('p', 'verdict verdict-wrong', question.workspaceProblem));
+      if (data.practical.paused) return;
       const resetButton = el('button', 'ghost', '↺ Reset tables to the start of this question');
       resetButton.type = 'button';
       resetButton.addEventListener('click', () => resetWorkspace(question, resetButton));
@@ -249,7 +260,7 @@ export function createWorksheet({
     selectedId = questionId;
     checked = null;
     const question = selected();
-    if (question && !keepText) setSql(drafts.get(question.id) ?? '');
+    if (question && !keepText) setSql(drafts.get(question.id) ?? question.lastRun ?? '');
     if (question) onQuestionDatabase(question.database);
     render();
     focusEditor();
@@ -268,8 +279,9 @@ export function createWorksheet({
       render();
       return;
     }
-    // On the first load, keep whatever is already typed in the box.
-    select(fallback.id, { keepText: selectedId === null });
+    // On the first load, keep whatever is already typed in the box; an empty
+    // box gets the last query run for the question.
+    select(fallback.id, { keepText: selectedId === null && getSql().trim() !== '' });
   }
 
   async function refresh() {

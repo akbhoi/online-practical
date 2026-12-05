@@ -301,8 +301,13 @@ const routes: Record<string, Handler> = {
         if (!(error instanceof GatewayError)) throw error;
       }
       // The gateway lists every running practical (one per class); older
-      // gateways return the one running practical or null.
-      if (Array.isArray(running) ? running.length > 0 : running) {
+      // gateways return the one running practical or null. A paused
+      // practical does not keep the VM on: its work is saved in MySQL and
+      // carries on when the VM is powered on again.
+      const live = (Array.isArray(running) ? running : [running]).filter(
+        (session) => session && !(session as { paused?: unknown }).paused,
+      );
+      if (live.length > 0) {
         throw new HttpError(409, 'A practical is running. End it first, or confirm to power off anyway.', 'practical_running');
       }
     }
@@ -476,6 +481,8 @@ const routes: Record<string, Handler> = {
   'GET /api/teacher/sessions': teacherRoute('/v1/teacher/session/list'),
   'POST /api/teacher/session/start': teacherRoute('/v1/teacher/session/start', ['title', 'worksheetId', 'classId']),
   'POST /api/teacher/session/end': teacherRoute('/v1/teacher/session/end', ['sessionId']),
+  'POST /api/teacher/session/pause': teacherRoute('/v1/teacher/session/pause', ['sessionId']),
+  'POST /api/teacher/session/resume': teacherRoute('/v1/teacher/session/resume', ['sessionId']),
   'POST /api/teacher/session/overview': teacherRoute('/v1/teacher/session/overview', ['sessionId']),
   'POST /api/teacher/session/recheck': teacherRoute('/v1/teacher/session/recheck', ['sessionId']),
   'POST /api/teacher/session/export': teacherRoute('/v1/teacher/session/export', ['sessionId']),
