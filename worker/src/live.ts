@@ -46,8 +46,9 @@ function tagsFor(identity: LiveIdentity): string[] {
 }
 
 function validHint(hint: Hint): boolean {
+  if (!hint || typeof hint !== 'object') return false;
   if (!Array.isArray(hint.topics) || hint.topics.length === 0 || !hint.topics.every((t) => TOPIC.test(t))) return false;
-  if (typeof hint.to === 'object') return typeof hint.to.student === 'string' && STUDENT_ID.test(hint.to.student);
+  if (hint.to !== null && typeof hint.to === 'object') return typeof hint.to.student === 'string' && STUDENT_ID.test(hint.to.student);
   return hint.to === 'teacher' || hint.to === 'students' || hint.to === 'everyone';
 }
 
@@ -71,9 +72,13 @@ export class LiveHub extends DurableObject<LiveEnv> {
     } catch {
       return new Response('Missing identity', { status: 400 });
     }
-    if (identity.role === 'student' && !STUDENT_ID.test(identity.studentId)) {
-      return new Response('Bad identity', { status: 400 });
-    }
+    const valid =
+      identity !== null &&
+      typeof identity === 'object' &&
+      typeof identity.exp === 'number' &&
+      (identity.role === 'teacher' ||
+        (identity.role === 'student' && typeof identity.studentId === 'string' && STUDENT_ID.test(identity.studentId)));
+    if (!valid) return new Response('Bad identity', { status: 400 });
     if (this.ctx.getWebSockets().length >= MAX_SOCKETS) {
       console.error(`LiveHub is full (${MAX_SOCKETS} sockets); refusing a new one`);
       return new Response('Too many live connections', { status: 503 });

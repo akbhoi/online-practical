@@ -145,8 +145,11 @@ async function reloadProfile() {
   }
 }
 
+// The console may have closed (log out, session ended) during the wait.
 function spread(fn) {
-  setTimeout(fn, Math.random() * HINT_SPREAD_MS);
+  setTimeout(() => {
+    if (!views.console.hidden) fn();
+  }, Math.random() * HINT_SPREAD_MS);
 }
 
 function onHint(topic) {
