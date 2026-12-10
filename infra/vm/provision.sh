@@ -162,7 +162,13 @@ gateway_password="$(awk -F= '/^MYSQL_ADMIN_PASSWORD=/ {print substr($0, index($0
 mysql -uroot --init-command="SET @gateway_password='${gateway_password}'" < "${REPO_DIR}/infra/vm/create-gateway-user.sql"
 
 export REPO_DIR APP_USER APP_DIR ENV_FILE
-bash "${REPO_DIR}/infra/vm/provision-java.sh"
+# A Java problem must not stop the SQL console from being updated: the
+# rest still runs and the problem is repeated at the end.
+java_ok=true
+if ! bash "${REPO_DIR}/infra/vm/provision-java.sh"; then
+  java_ok=false
+  echo "The Java runner is not working; continuing with the SQL console." >&2
+fi
 
 log "Installing the gateway"
 install -d -m 0755 "${APP_DIR}"
@@ -225,6 +231,11 @@ Set this as the Worker secret GATEWAY_SHARED_SECRET (docs/SETUP.md, step 5):
 It is also in ${ENV_FILE}; read it again with:
   sudo grep GATEWAY_SHARED_SECRET ${ENV_FILE}
 EOF
+if [[ "${java_ok}" != true ]]; then
+  echo
+  echo "WARNING: Java is not working yet. Students see \"Java is not available\" on the Java page."
+  echo "Scroll up to \"Installing the Java runner\" for the reason (docs/SETUP.md, Java practice)."
+fi
 if [[ -z "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]] && ! systemctl is-active --quiet cloudflared; then
   echo
   echo "cloudflared is not running yet. Re-run with CLOUDFLARE_TUNNEL_TOKEN=... (docs/SETUP.md, step 3)."

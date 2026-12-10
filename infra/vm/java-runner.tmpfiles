@@ -1,0 +1,5 @@
+# The Java runner's socket folder: the runner's user creates the socket, and
+# only the gateway's group (mysqlconsole) may open the folder to connect.
+# Made by systemd-tmpfiles at boot; installed by provision-java.sh as
+# /etc/tmpfiles.d/java-runner.conf.
+d /run/java-runner 0750 javarunner mysqlconsole -
