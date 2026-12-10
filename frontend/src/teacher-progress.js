@@ -4,6 +4,7 @@
 
 import { api } from './api.js';
 import { throttle } from './live.js';
+import { createCodeBox } from './editor.js';
 import { createQuestionImport } from './question-import.js';
 
 // The live class view reloads by itself: at once (at most every 3 s) when
@@ -17,6 +18,15 @@ const IDLE_MINUTES = 10;
 const JAVA_TESTS = 4;
 
 const $ = (id) => document.getElementById(id);
+
+// A highlighted code box (editor.js) in a div, for answers and starter code.
+// Its label is not a form field's label, so clicking it focuses the box.
+function codeBox(options) {
+  const wrap = document.createElement('div');
+  wrap.className = 'code-box';
+  createCodeBox(wrap, options);
+  return wrap;
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -646,17 +656,17 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
       });
 
       const sqlId = `ws-sql-${index}`;
-      const sql = el('textarea');
-      sql.id = sqlId;
-      sql.rows = 3;
-      sql.spellcheck = false;
-      sql.value = q.referenceSql;
-      sql.rows = change ? 4 : 3;
-      sql.placeholder = change
-        ? 'ALTER TABLE EMP ADD BONUS DECIMAL(8,2);\nUPDATE EMP SET BONUS = 5000 WHERE DEPTNO = 10;'
-        : 'SELECT ENAME FROM EMP WHERE SAL > 50000;';
-      sql.addEventListener('input', () => {
-        q.referenceSql = sql.value;
+      const sql = codeBox({
+        language: 'sql',
+        id: sqlId,
+        doc: q.referenceSql,
+        minLines: change ? 4 : 3,
+        placeholderText: change
+          ? 'ALTER TABLE EMP ADD BONUS DECIMAL(8,2);\nUPDATE EMP SET BONUS = 5000 WHERE DEPTNO = 10;'
+          : 'SELECT ENAME FROM EMP WHERE SAL > 50000;',
+        onChange: (text) => {
+          q.referenceSql = text;
+        },
       });
 
       const orderLabel = el('label', 'switch-row small-switch');
@@ -678,6 +688,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
           : 'Your answer query (students see only the question)',
       );
       sqlLabel.htmlFor = sqlId;
+      sqlLabel.addEventListener('click', () => $(sqlId)?.focus());
       item.append(head, promptLabel, prompt, kindLabel, kind, dbLabel, db, sqlLabel, sql);
       if (change) {
         item.append(
@@ -705,32 +716,34 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
   // The program's output for each input is shown once the worksheet is saved.
   function javaFields(q, index) {
     const programId = `ws-java-${index}`;
-    const program = el('textarea');
-    program.id = programId;
-    program.rows = 8;
-    program.spellcheck = false;
-    program.classList.add('code');
-    program.value = q.referenceSql;
-    program.placeholder = 'import java.util.Scanner;\n\npublic class Factorial {\n    public static void main(String[] args) {\n        ...\n    }\n}';
-    program.addEventListener('input', () => {
-      q.referenceSql = program.value;
+    const program = codeBox({
+      language: 'java',
+      id: programId,
+      doc: q.referenceSql,
+      minLines: 8,
+      placeholderText: 'import java.util.Scanner;\n\npublic class Factorial {\n    public static void main(String[] args) {\n        ...\n    }\n}',
+      onChange: (text) => {
+        q.referenceSql = text;
+      },
     });
     const programLabel = el('label', '', 'Your answer program (students never see it)');
     programLabel.htmlFor = programId;
+    programLabel.addEventListener('click', () => $(programId)?.focus());
 
     const starterId = `ws-starter-${index}`;
-    const starter = el('textarea');
-    starter.id = starterId;
-    starter.rows = 6;
-    starter.spellcheck = false;
-    starter.classList.add('code');
-    starter.value = q.starter ?? '';
-    starter.placeholder = 'import java.util.Scanner;\n\npublic class Factorial {\n    public static void main(String[] args) {\n        Scanner in = new Scanner(System.in);\n        // read n and print its factorial\n    }\n}';
-    starter.addEventListener('input', () => {
-      q.starter = starter.value;
+    const starter = codeBox({
+      language: 'java',
+      id: starterId,
+      doc: q.starter ?? '',
+      minLines: 6,
+      placeholderText: 'import java.util.Scanner;\n\npublic class Factorial {\n    public static void main(String[] args) {\n        Scanner in = new Scanner(System.in);\n        // read n and print its factorial\n    }\n}',
+      onChange: (text) => {
+        q.starter = text;
+      },
     });
     const starterLabel = el('label', '', 'Starter code students begin with (optional; blank gives a plain class with main)');
     starterLabel.htmlFor = starterId;
+    starterLabel.addEventListener('click', () => $(starterId)?.focus());
 
     const matchId = `ws-match-${index}`;
     const match = el('select');
