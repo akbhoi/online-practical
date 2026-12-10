@@ -15,6 +15,9 @@ gateway ──Unix socket──▶ java-runner (Node.js)
 `POST /run` with `{ "source": "...", "inputs": ["5\n", "10\n"] }` compiles the
 program once and runs it once per input (what the program reads from
 `System.in`, e.g. with `Scanner`). `inputs` defaults to one empty input.
+With `"stopAfterFailure": true`, the inputs after the first run that does not
+end with `ok` are not run; their outcome is `skipped`. The gateway uses this to
+check worksheet answers, so a program stuck in a loop costs one time limit.
 
 ```json
 {
@@ -31,7 +34,7 @@ program once and runs it once per input (what the program reads from
   (`Bad.java:3: error: ';' expected`, the line and a caret) and there are no
   `runs`.
 * `outcome` is `ok`, `error` (exception or non-zero exit), `timeout`,
-  `cpu-limit`, `memory-limit`, `stack-overflow` or `output-limit`.
+  `cpu-limit`, `memory-limit`, `stack-overflow`, `output-limit` or `skipped`.
 * `GET /health` answers `{ "ok": true }`. A full queue answers 503.
 
 ## Sandbox

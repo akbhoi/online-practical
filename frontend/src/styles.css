@@ -128,6 +128,7 @@ button.primary { background: var(--accent); color: var(--accent-text); border-co
 button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-text); }
 button.submit { background: var(--success-strong); color: #fff; border-color: var(--success-strong); font-weight: 600; animation: pop 0.25s ease-out; }
 button.submit:hover:not(:disabled) { background: var(--success); border-color: var(--success); color: #fff; }
+button.check { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 button.ghost { background: transparent; box-shadow: none; border-color: transparent; color: var(--muted); }
 button.ghost:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
 button.danger { color: var(--error); }
@@ -338,6 +339,8 @@ button.icon { padding: 3px 9px; line-height: 1.2; }
 .java-text { margin: 0; }
 .java-stage { margin: 0; font-weight: 600; font-size: 13px; }
 .java-end { margin: 0; font-size: 13px; }
+.java-test { margin: 6px 0 0; font-family: var(--mono); font-size: 13px; font-weight: 600; }
+.java-test.success { font-size: 13px; }
 
 /* Results */
 .output { display: grid; gap: 12px; }
@@ -498,6 +501,10 @@ pre.sql { margin: 4px 0 0; font-family: var(--mono); font-size: 13px; white-spac
 .ws-question label { font-size: 13px; margin-top: 10px; }
 .ws-question textarea.prose { font-family: var(--sans); }
 .ws-question .row { margin-top: 0; }
+.ws-question textarea.code { font-family: var(--mono); font-size: 13px; }
+.java-tests { display: grid; gap: 8px; margin: 10px 0 8px; }
+.java-test-row { display: grid; gap: 4px; }
+.java-test-row .java-output { font-size: 13px; max-height: 12em; }
 .ws-import { margin-top: 14px; padding: 4px 16px 14px; border: 1px dashed var(--border); border-radius: var(--radius); }
 .ws-import .row button { padding: 4px 12px; font-size: 13px; }
 .ws-import-preview { margin-top: 10px; }

@@ -4,6 +4,8 @@ import { compareSummaries, MAX_CHECK_ROWS, summarizeResult } from './answer-chec
 import { AnswerError } from './answer-runner.js';
 import { withScriptConnection } from './admin-db.js';
 import { ValidationError, workspaceName } from './identity.js';
+import { javaVerdict, referenceOutputs, validateJavaTests } from './java-check.js';
+import { javaRunProblem, JavaRunnerError } from './java-client.js';
 import { answerStatements, ReferenceStatementError } from './sandbox.js';
 import { compareStates } from './table-state.js';
 
@@ -19,7 +21,10 @@ import { compareStates } from './table-state.js';
 // question asks students to create, alter or fill tables (DDL and DML): each
 // student works in their own copy of the question's starting database (their
 // workspace, see sandbox.js) and the tables in it are compared with the
-// tables the teacher's answer statements produce.
+// tables the teacher's answer statements produce. A "java" question is
+// answered with a Java program, run on the question's test inputs and
+// checked by its output (see java-check.js). A worksheet is either all Java
+// or all SQL, so a practical happens on one page of the console.
 
 const SCHEMA_FILE = new URL('../sql/progress-schema.sql', import.meta.url);
 const RETENTION_SETTING = 'history_retention';
@@ -38,7 +43,7 @@ const SESSION_CACHE_MS = 5000;
 const HISTORY_LIMIT = 500;
 const RECENT_PER_STUDENT = 5;
 const PRACTICAL_DB_PATTERN = /^prac_[a-z0-9_]{1,59}$/;
-export const QUESTION_KINDS = ['select', 'change'];
+export const QUESTION_KINDS = ['select', 'change', 'java'];
 // Logged in the query history when a student resets their workspace.
 const RESET_MARKER = '-- Reset workspace';
 
@@ -117,7 +122,19 @@ export function validateWorksheet(input) {
     }
     const kind = q.kind === undefined || q.kind === null ? 'select' : q.kind;
     if (!QUESTION_KINDS.includes(kind)) {
-      throw new ValidationError(`${label}: the question type must be "select" or "change"`);
+      throw new ValidationError(`${label}: the question type must be "select", "change" or "java"`);
+    }
+    if (kind === 'java') {
+      return {
+        id,
+        position: index + 1,
+        kind,
+        prompt: text(q.prompt, `${label} text`, MAX_PROMPT),
+        database: null,
+        referenceSql: text(q.referenceSql, `${label} answer program`, MAX_REFERENCE_SQL),
+        orderMatters: false,
+        ...validateJavaTests(q, label),
+      };
     }
     // A question that changes tables may start from an empty database.
     const database = text(q.database, `${label} database`, 64, { optional: kind === 'change' })?.toLowerCase() ?? null;
@@ -144,8 +161,14 @@ export function validateWorksheet(input) {
       database,
       referenceSql,
       orderMatters: kind === 'select' && q.orderMatters === true,
+      match: null,
+      tests: null,
     };
   });
+  const javaCount = questions.filter((q) => q.kind === 'java').length;
+  if (javaCount > 0 && javaCount < questions.length) {
+    throw new ValidationError('A worksheet has either Java questions or SQL questions, not both. Make two worksheets.');
+  }
   return { title, questions };
 }
 
@@ -173,8 +196,10 @@ export function validateRetentionDays(value) {
 export class ProgressStore {
   // queries: the QueryRunner, which runs a student's statements in their
   // workspace on their console connection. sandboxes: the SandboxManager.
-  constructor({ pool, config, answers, sandboxes, queries, logger = console }) {
+  // java: the Java runner client (java-client.js).
+  constructor({ pool, config, answers, sandboxes, queries, java = null, logger = console }) {
     this.pool = pool;
+    this.java = java;
     this.config = config;
     this.answers = answers;
     this.sandboxes = sandboxes;
@@ -281,16 +306,24 @@ export class ProgressStore {
 
   async listWorksheets() {
     const [rows] = await this.pool.query(
-      `SELECT w.worksheet_id, w.title, w.updated_at, COUNT(q.question_id) AS questions
+      `SELECT w.worksheet_id, w.title, w.updated_at, COUNT(q.question_id) AS questions,
+              COALESCE(SUM(q.kind = 'java'), 0) AS java_questions
          FROM ${this.t.worksheets} w LEFT JOIN ${this.t.questions} q ON q.worksheet_id = w.worksheet_id
          GROUP BY w.worksheet_id ORDER BY w.updated_at DESC, w.worksheet_id DESC`,
     );
-    return rows.map((r) => ({ id: r.worksheet_id, title: r.title, updatedAt: r.updated_at, questions: Number(r.questions) }));
+    return rows.map((r) => ({
+      id: r.worksheet_id,
+      title: r.title,
+      updatedAt: r.updated_at,
+      questions: Number(r.questions),
+      language: Number(r.java_questions) > 0 ? 'java' : 'sql',
+    }));
   }
 
   async questions(worksheetId) {
     const [rows] = await this.pool.query(
-      `SELECT question_id, position, kind, prompt, practical_db, reference_sql, order_matters, reference_summary
+      `SELECT question_id, position, kind, prompt, practical_db, reference_sql, order_matters, reference_summary,
+              output_match, test_inputs
          FROM ${this.t.questions} WHERE worksheet_id = ? ORDER BY position`,
       [worksheetId],
     );
@@ -302,6 +335,8 @@ export class ProgressStore {
       database: r.practical_db,
       referenceSql: r.reference_sql,
       orderMatters: Boolean(r.order_matters),
+      match: r.output_match,
+      tests: parseJson(r.test_inputs),
       summary: parseJson(r.reference_summary),
     }));
   }
@@ -315,6 +350,8 @@ export class ProgressStore {
       ...q,
       referenceRows: q.kind === 'select' ? (summary?.rowCount ?? null) : null,
       referenceTables: q.kind === 'change' && summary?.state ? Object.keys(summary.state.tables).length : null,
+      // What the teacher's program printed for each test input.
+      expectedOutputs: q.kind === 'java' ? (summary?.outputs ?? null) : null,
     }));
     return { id: rows[0].worksheet_id, title: rows[0].title, questions };
   }
@@ -378,15 +415,36 @@ export class ProgressStore {
     return { summaries, problems };
   }
 
+  // Runs the teacher's program for a Java question on its test inputs and
+  // returns what it printed, or throws a ValidationError naming the question.
+  async javaSummary(question, label) {
+    if (!this.java) throw new ValidationError(`${label}: Java is not set up on the lab server`);
+    let response;
+    try {
+      response = await this.java.run(question.referenceSql, question.tests);
+    } catch (error) {
+      if (error instanceof JavaRunnerError) throw new ValidationError(`${label}: ${error.message}`);
+      throw error;
+    }
+    return referenceOutputs(response, label);
+  }
+
   // Summaries of every question's answer, in order, or a ValidationError
-  // listing every answer that needs fixing.
-  async summarize(questions, message) {
+  // listing every answer that needs fixing. keepJava: Java questions keep
+  // the outputs already stored (they do not depend on practical data).
+  async summarize(questions, message, { keepJava = false } = {}) {
     const problems = [];
     const summaries = new Map();
     for (const question of questions) {
       if (question.kind === 'change') continue;
+      const label = `Question ${question.position}`;
       try {
-        summaries.set(question, await this.referenceSummary(question, `Question ${question.position}`));
+        if (question.kind === 'java') {
+          const kept = keepJava && question.summary?.kind === 'java' ? question.summary : null;
+          summaries.set(question, kept ?? (await this.javaSummary(question, label)));
+          continue;
+        }
+        summaries.set(question, await this.referenceSummary(question, label));
       } catch (error) {
         if (!(error instanceof ValidationError)) throw error;
         problems.push(error.message);
@@ -445,18 +503,21 @@ export class ProgressStore {
         const q = worksheet.questions[i];
         const values = [
           q.position, q.kind, q.prompt, q.database, q.referenceSql, q.orderMatters, JSON.stringify(summaries[i]),
+          q.match, q.tests === null ? null : JSON.stringify(q.tests),
         ];
         if (q.id === null) {
           await connection.query(
             `INSERT INTO ${this.t.questions}
-               (worksheet_id, position, kind, prompt, practical_db, reference_sql, order_matters, reference_summary)
-               VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON))`,
+               (worksheet_id, position, kind, prompt, practical_db, reference_sql, order_matters, reference_summary,
+                output_match, test_inputs)
+               VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON), ?, CAST(? AS JSON))`,
             [id, ...values],
           );
         } else {
           await connection.query(
             `UPDATE ${this.t.questions} SET position = ?, kind = ?, prompt = ?, practical_db = ?, reference_sql = ?,
-               order_matters = ?, reference_summary = CAST(? AS JSON) WHERE question_id = ?`,
+               order_matters = ?, reference_summary = CAST(? AS JSON), output_match = ?, test_inputs = CAST(? AS JSON)
+               WHERE question_id = ?`,
             [...values, q.id],
           );
         }
@@ -488,12 +549,20 @@ export class ProgressStore {
 
   // ---------------------------------------------------------------- sessions
 
+  // 'java' when the practical's worksheet has Java questions: students do it
+  // on the Java page. Otherwise 'sql'.
+  sessionLanguage() {
+    return `IF(EXISTS (SELECT 1 FROM ${this.t.questions} lq WHERE lq.worksheet_id = s.worksheet_id AND lq.kind = 'java'),
+                'java', 'sql')`;
+  }
+
   sessionRow(r) {
     return {
       id: r.session_id,
       title: r.title,
       worksheetId: r.worksheet_id,
       worksheetTitle: r.worksheet_title ?? null,
+      language: r.language ?? 'sql',
       // null: the practical is for every student.
       classId: r.class_id,
       className: r.class_name,
@@ -514,7 +583,7 @@ export class ProgressStore {
     if (this.sessionCache && Date.now() - this.sessionCachedAt < SESSION_CACHE_MS) return this.sessionCache.value;
     const [rows] = await this.pool.query(
       `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at, s.paused_at,
-              w.title AS worksheet_title
+              w.title AS worksheet_title, ${this.sessionLanguage()} AS language
          FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
         WHERE s.running = 1 ORDER BY s.session_id`,
     );
@@ -537,7 +606,7 @@ export class ProgressStore {
   async getSession(sessionId) {
     const [rows] = await this.pool.query(
       `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at, s.paused_at,
-              w.title AS worksheet_title
+              w.title AS worksheet_title, ${this.sessionLanguage()} AS language
          FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
          WHERE s.session_id = ?`,
       [sessionId],
@@ -549,7 +618,7 @@ export class ProgressStore {
   async listSessions() {
     const [rows] = await this.pool.query(
       `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at, s.paused_at,
-              w.title AS worksheet_title
+              w.title AS worksheet_title, ${this.sessionLanguage()} AS language
          FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
          ORDER BY s.session_id DESC LIMIT 100`,
     );
@@ -669,7 +738,9 @@ export class ProgressStore {
       const [rows] = await this.pool.query(`SELECT 1 FROM ${this.t.worksheets} WHERE worksheet_id = ?`, [worksheetId]);
       if (rows.length === 0) throw new NotFoundError('That worksheet no longer exists');
     }
-    const summaries = await this.summarize(questions, 'Some answers in the worksheet no longer run; fix them first');
+    const summaries = await this.summarize(questions, 'Some answers in the worksheet no longer run; fix them first', {
+      keepJava: true,
+    });
     for (const [i, question] of questions.entries()) {
       await this.pool.query(`UPDATE ${this.t.questions} SET reference_summary = CAST(? AS JSON) WHERE question_id = ?`, [
         JSON.stringify(summaries[i]),
@@ -694,7 +765,10 @@ export class ProgressStore {
       const question = questions.get(row.question_id);
       // An answer that changed tables was checked against the student's
       // workspace when they submitted it; the workspace has moved on since.
-      if (!question || question.kind === 'change') continue;
+      // Java answers are not run again here: 40 students' programs would
+      // take minutes. Students submit again after the teacher edits a
+      // Java question.
+      if (!question || question.kind !== 'select') continue;
       rechecked += 1;
       const verdict = await this.check(row.student_id, question, row.sql_text);
       await this.pool.query(
@@ -776,6 +850,17 @@ export class ProgressStore {
   }
 
   // ----------------------------------------------------------------- answers
+
+  // Runs a student's Java program on the question's test inputs and compares
+  // its output. Stops at the first run that fails.
+  async checkJava(question, source) {
+    if (question.summary?.kind !== 'java' || question.summary.outputs.length !== question.tests.length) {
+      return { status: 'error', reason: 'The answer program has not been checked yet', tests: [], compile: null };
+    }
+    if (!this.java) throw new ConflictError('Java is not set up on the lab server. Tell your teacher.');
+    const response = await this.java.run(source, question.tests, { stopAfterFailure: true });
+    return { ...javaVerdict(question.summary, question, response), compile: response.compile, response };
+  }
 
   async check(studentId, question, sql) {
     if (!question.summary) return { status: 'error', reason: 'The answer query has not been checked yet', result: null };
@@ -903,7 +988,7 @@ export class ProgressStore {
       q.workspace = plan.name;
     }
     return {
-      practical: { title: session.title, className: session.className, paused: session.paused },
+      practical: { title: session.title, className: session.className, paused: session.paused, language: session.language },
       questions: questions.map((q) => {
         const locked = q.position > firstOpen;
         const change = q.kind === 'change';
@@ -924,6 +1009,13 @@ export class ProgressStore {
         // Not for questions that change tables: running those again would
         // change the tables twice.
         if (!change && !locked) entry.lastRun = lastRuns.get(q.id) ?? null;
+        if (q.kind === 'java' && !locked) {
+          entry.tests = q.tests.length;
+          entry.match = q.match;
+          // The history keeps the first 2000 characters of a program; a cut
+          // program would not compile, so it is not offered back.
+          if (entry.lastRun !== null && entry.lastRun.length >= LOG_SQL_LENGTH) entry.lastRun = null;
+        }
         if (change && !locked) {
           entry.startsFrom = q.database;
           entry.workspaceProblem = workspaces.get(q.workspace)?.problem ?? null;
@@ -1012,6 +1104,24 @@ export class ProgressStore {
     return response;
   }
 
+  // What the Java page shows for a checked program: the compile result, each
+  // test input with what the program printed, and whether it is right.
+  javaAnswerResponse(question, verdict) {
+    return {
+      question: { id: question.id, number: question.position },
+      verdict: { status: verdict.status, reason: verdict.status === 'correct' ? null : verdict.reason },
+      compile: verdict.compile,
+      tests: verdict.tests,
+    };
+  }
+
+  async logJavaCheck(student, question, source, verdict) {
+    const problem = verdict.response && !verdict.response.compile.ok
+      ? javaRunProblem(verdict.response)
+      : verdict.status === 'error' ? verdict.reason : null;
+    await this.logRun({ student, sql: source, language: 'java', problem, questionId: question.id });
+  }
+
   // Runs a student's statements for a question that changes tables in their
   // workspace, on their console connection (so it behaves exactly like the
   // console), then checks the tables. The changes stay: the student builds
@@ -1041,6 +1151,12 @@ export class ProgressStore {
     const context = await this.answerableQuestion(student, questionId);
     this.validAnswerSql(sql);
     if (context.question.kind === 'change') return this.runInWorkspace(student, context, sql);
+    if (context.question.kind === 'java') {
+      const { question } = context;
+      const verdict = await this.checkJava(question, sql);
+      await this.logJavaCheck(student, question, sql, verdict);
+      return this.javaAnswerResponse(question, verdict);
+    }
     const { question } = context;
     const verdict = await this.check(student.studentId, question, sql);
     const response = this.answerResponse(question, sql, verdict);
@@ -1091,6 +1207,12 @@ export class ProgressStore {
         question: { id: question.id, number: question.position },
         verdict: { status: verdict.status, reason: verdict.status === 'correct' ? null : verdict.reason },
       };
+    }
+    if (question.kind === 'java') {
+      const verdict = await this.checkJava(question, sql);
+      await this.saveAnswer(session.id, question.id, studentId, sql.trim(), verdict);
+      await this.logJavaCheck(student, question, sql, verdict);
+      return this.javaAnswerResponse(question, verdict);
     }
     const verdict = await this.check(studentId, question, sql);
     await this.saveAnswer(session.id, question.id, studentId, sql.trim(), verdict);

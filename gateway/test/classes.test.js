@@ -304,9 +304,9 @@ describe('classes', () => {
     const c = (await login(NEW_C, 'charlie-pass')).body;
     const b = (await login(OLD_B, 'bravo-pass')).body;
     const viewA = await ok('/v1/student/worksheet', asStudent(a));
-    assert.deepEqual(viewA.practical, { title: 'XII P1', className: 'XII A', paused: false });
+    assert.deepEqual(viewA.practical, { title: 'XII P1', className: 'XII A', paused: false, language: 'sql' });
     assert.equal(viewA.questions.length, 1);
-    assert.deepEqual((await ok('/v1/student/worksheet', asStudent(c))).practical, { title: 'XI P1', className: 'XI B', paused: false });
+    assert.deepEqual((await ok('/v1/student/worksheet', asStudent(c))).practical, { title: 'XI P1', className: 'XI B', paused: false, language: 'sql' });
     assert.deepEqual(await ok('/v1/student/worksheet', asStudent(b)), { practical: null, questions: [] });
 
     const answer = await ok('/v1/student/submit', asStudent(a, { questionId: viewA.questions[0].id, sql: 'SELECT COUNT(*) FROM T' }));

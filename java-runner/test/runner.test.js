@@ -33,8 +33,8 @@ function request(method, url, body, contentType = 'application/json') {
   });
 }
 
-async function run(source, inputs) {
-  const response = await request('POST', '/run', inputs === undefined ? { source } : { source, inputs });
+async function run(source, inputs, extra = {}) {
+  const response = await request('POST', '/run', inputs === undefined ? { source, ...extra } : { source, inputs, ...extra });
   assert.equal(response.status, 200, JSON.stringify(response.body));
   return response.body;
 }
@@ -76,12 +76,13 @@ after(async () => {
 describe('validateRequest', () => {
   const limits = { maxSourceBytes: 100, maxInputBytes: 10, maxInputs: 2 };
   it('defaults to one empty input', () => {
-    assert.deepEqual(validateRequest({ source: 'x' }, limits), { source: 'x', inputs: [''] });
+    assert.deepEqual(validateRequest({ source: 'x' }, limits), { source: 'x', inputs: [''], stopAfterFailure: false });
+    assert.equal(validateRequest({ source: 'x', stopAfterFailure: true }, limits).stopAfterFailure, true);
   });
   it('rejects bad shapes and sizes', () => {
     for (const body of [null, [], { source: '' }, { source: 5 }, { source: 'x'.repeat(101) },
       { source: 'x', inputs: [] }, { source: 'x', inputs: ['a', 'b', 'c'] }, { source: 'x', inputs: [1] },
-      { source: 'x', inputs: ['x'.repeat(11)] }, { source: 'x', inputs: 'a' }]) {
+      { source: 'x', inputs: ['x'.repeat(11)] }, { source: 'x', inputs: 'a' }, { source: 'x', stopAfterFailure: 'yes' }]) {
       assert.throws(() => validateRequest(body, limits), RequestError, JSON.stringify(body));
     }
   });
@@ -178,6 +179,15 @@ describe('running', () => {
     const exited = await run(program('System.out.println("bye"); System.exit(3);'));
     assert.equal(exited.runs[0].exitCode, 3);
     assert.equal(exited.runs[0].stdout, 'bye\n');
+  });
+
+  it('skips the inputs after a failed run when asked', async () => {
+    const source = program('int n = new java.util.Scanner(System.in).nextInt(); System.out.println(10 / n);');
+    const stopped = await run(source, ['5', '0', '2'], { stopAfterFailure: true });
+    assert.deepEqual(stopped.runs.map((r) => r.outcome), ['ok', 'error', 'skipped']);
+    assert.deepEqual(stopped.runs[2], { stdout: '', stderr: '', exitCode: null, outcome: 'skipped', timeMs: 0 });
+    const all = await run(source, ['5', '0', '2']);
+    assert.deepEqual(all.runs.map((r) => [r.outcome, r.stdout]), [['ok', '2\n'], ['error', ''], ['ok', '5\n']]);
   });
 
   it('keeps Unicode output intact', async () => {

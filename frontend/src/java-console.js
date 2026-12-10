@@ -1,20 +1,20 @@
 // The Java page: a Java box, an Input box and terminal-style output. Login,
 // the name question and "the lab server is off" live on the SQL page, so
 // this page sends the student there and they come back after logging in.
-// While a practical runs for the student's class, this page is closed: it
-// goes to the SQL page, where the practical is.
+//
+// During a Java practical the page shows its questions (worksheet.js) above
+// the Java box: Run still tries the program with the Input box, and Check
+// runs it on the question's test inputs. During an SQL practical the page
+// goes to the SQL page, where that practical is.
 import './styles.css';
 import { api, API_BASE, ApiError } from './api.js';
 import { createEditor, showModifierKeys } from './editor.js';
 import { createHistory } from './history.js';
-import { renderJavaFailure, renderJavaRun } from './java-render.js';
+import { renderJavaCheck, renderJavaFailure, renderJavaRun } from './java-render.js';
 import { connectLive } from './live.js';
+import { createWorksheet, verdictLine } from './worksheet.js';
 
 const LOGIN_PAGE = '/?next=java';
-// How often to check for a practical starting: often without the live
-// socket, rarely with it (the socket says when to look).
-const CHECK_FAST_MS = 10000;
-const CHECK_SLOW_MS = 60000;
 // Spread a class's checks after a hint, as the SQL page does.
 const HINT_SPREAD_MS = 1500;
 const STARTER = `import java.util.Scanner;
@@ -22,57 +22,77 @@ const STARTER = `import java.util.Scanner;
 public class Main {
     public static void main(String[] args) {
         Scanner in = new Scanner(System.in);
-        
+
     }
 }
 `;
 
 const output = document.getElementById('output');
 const runButton = document.getElementById('run');
+const checkButton = document.getElementById('check');
+const pageSwitch = document.getElementById('page-switch');
 const input = document.getElementById('java-input');
 let editor = null;
 let history = null;
 let running = false;
-let checkTimer = null;
-let checkMs = CHECK_FAST_MS;
 
-// During a practical students work on its questions on the SQL page, so
-// the Java page closes itself and goes there.
-async function checkPractical() {
-  let worksheet;
-  try {
-    worksheet = await api('/api/worksheet');
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401) {
-      toLogin();
-      return;
-    }
-    console.error('Could not check for a running practical', error);
-    return;
-  }
-  if (worksheet.practical && !worksheet.practical.paused) window.location.replace('/');
-}
-
-function scheduleCheck() {
-  clearTimeout(checkTimer);
-  checkTimer = setTimeout(async () => {
-    if (document.visibilityState === 'visible') await checkPractical();
-    scheduleCheck();
-  }, checkMs);
-}
-
-function spreadCheck() {
-  setTimeout(checkPractical, Math.random() * HINT_SPREAD_MS);
-}
+const worksheet = createWorksheet({
+  page: 'java',
+  rail: document.getElementById('q-rail'),
+  card: document.getElementById('question-card'),
+  submitButton: document.getElementById('submit'),
+  output,
+  getSql: () => editor?.getText() ?? '',
+  setSql: (text) => editor?.setText(text === '' ? STARTER : text),
+  focusEditor: () => editor?.focus(),
+  onQuestionDatabase: () => {},
+  onWorkspaceReset: () => {},
+  onSessionEnded: toLogin,
+  onPracticalRunning: (practicalRunning) => {
+    // Students stay on the practical: no SQL | Java switch while it runs.
+    pageSwitch.hidden = practicalRunning;
+  },
+  onOtherPage: () => window.location.replace('/'),
+  renderError: (_source, message) => renderJavaFailure(message),
+  onRender: () => updateCheck(),
+});
 
 function toLogin() {
   window.location.replace(LOGIN_PAGE);
 }
 
+// Check is offered while an open Java question is selected.
+function updateCheck() {
+  const question = worksheet.activeQuestion();
+  checkButton.hidden = !(question && question.kind === 'java');
+  if (!checkButton.hidden) checkButton.textContent = `Check answer ${question.number}`;
+}
+
 function setBusy(busy) {
   running = busy;
   runButton.disabled = busy;
-  runButton.classList.toggle('busy', busy);
+  checkButton.disabled = busy;
+}
+
+async function withBusy(button, work) {
+  setBusy(true);
+  button.classList.add('busy');
+  try {
+    await work();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      toLogin();
+      return;
+    }
+    output.prepend(renderJavaFailure(error.message));
+    // 404 or 409: the practical started, ended or changed.
+    if (error instanceof ApiError && (error.status === 404 || error.status === 409)) await worksheet.refresh();
+  } finally {
+    button.classList.remove('busy');
+    setBusy(false);
+    updateCheck();
+    editor?.focus();
+  }
 }
 
 // Compiles and runs the program on the lab server with what the student
@@ -83,24 +103,32 @@ async function run(source) {
     editor.focus();
     return;
   }
-  setBusy(true);
   history.add(source);
   const typed = input.value;
-  try {
+  await withBusy(runButton, async () => {
     const result = await api('/api/java/run', { method: 'POST', body: { source, input: typed } });
     output.prepend(renderJavaRun(result, typed));
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401) {
-      toLogin();
-      return;
-    }
-    output.prepend(renderJavaFailure(error.message));
-    // 409: a practical started; the SQL page has it.
-    if (error instanceof ApiError && error.status === 409) await checkPractical();
-  } finally {
-    setBusy(false);
+  });
+}
+
+// Runs the program on the selected question's test inputs. When every test
+// passes, Submit appears.
+async function check() {
+  const question = worksheet.activeQuestion();
+  const source = editor?.getText() ?? '';
+  if (running || !question || question.kind !== 'java') return;
+  if (source.trim() === '') {
     editor.focus();
+    return;
   }
+  history.add(source);
+  await withBusy(checkButton, async () => {
+    const result = await api('/api/check', { method: 'POST', body: { questionId: question.id, sql: source } });
+    const line = verdictLine(result.verdict?.status, result.verdict?.reason, { java: true });
+    if (line && result.verdict.status === 'correct') line.textContent += ' · press Submit to save it and go on';
+    output.prepend(renderJavaCheck(result, question.number, line));
+    worksheet.runChecked(question, source, result.verdict);
+  });
 }
 
 function start(me) {
@@ -113,30 +141,28 @@ function start(me) {
     language: 'java',
     doc: STARTER,
     onRun: run,
+    onChange: () => worksheet.textChanged(),
     history,
   });
   document.getElementById('loading-view').hidden = true;
   document.getElementById('console-view').hidden = false;
   document.getElementById('who').hidden = false;
-  document.getElementById('page-switch').hidden = false;
   editor.focus();
+  worksheet.start();
   connectLive({
     base: API_BASE,
     role: 'student',
     onHint: (topic) => {
-      if (topic === 'worksheet' || topic === 'power') spreadCheck();
+      if (topic === 'worksheet' || topic === 'power') setTimeout(() => worksheet.poll(), Math.random() * HINT_SPREAD_MS);
     },
-    onReconnect: spreadCheck,
-    onStateChange: (connected) => {
-      checkMs = connected ? CHECK_SLOW_MS : CHECK_FAST_MS;
-      scheduleCheck();
-    },
+    onReconnect: () => worksheet.poll(),
+    onStateChange: (connected) => worksheet.setLive(connected),
     onSessionEnded: toLogin,
   });
-  scheduleCheck();
 }
 
 runButton.addEventListener('click', () => editor && run(editor.getText()));
+checkButton.addEventListener('click', check);
 // Ctrl+Enter in the Input box runs the program too.
 input.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && editor) {
@@ -176,14 +202,15 @@ async function init() {
     toLogin();
     return;
   }
-  const worksheet = await api('/api/worksheet').catch((error) => {
+  const current = await api('/api/worksheet').catch((error) => {
     console.error('Could not check for a running practical', error);
     return null;
   });
-  if (worksheet?.practical && !worksheet.practical.paused) {
+  if (current?.practical && !current.practical.paused && current.practical.language !== 'java') {
     window.location.replace('/');
     return;
   }
+  pageSwitch.hidden = Boolean(current?.practical && !current.practical.paused);
   start(me);
 }
 

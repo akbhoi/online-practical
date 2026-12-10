@@ -13,6 +13,8 @@ const POLL_LIVE_MS = 60000;
 const PROGRESS_THROTTLE_MS = 3000;
 const STUCK_ERRORS = 3;
 const IDLE_MINUTES = 10;
+// The gateway's limit (java-check.js).
+const MAX_JAVA_TESTS = 10;
 
 const $ = (id) => document.getElementById(id);
 
@@ -382,7 +384,9 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     list.replaceChildren(
       ...data.questions.map((q) => {
         const li = el('li');
-        const where = q.kind === 'change' ? ` · changes tables, starting from ${q.database ?? 'an empty database'}` : ` in ${q.database}`;
+        const where = q.kind === 'java'
+          ? ' · Java program'
+          : q.kind === 'change' ? ` · changes tables, starting from ${q.database ?? 'an empty database'}` : ` in ${q.database}`;
         li.append(el('span', '', q.prompt), el('span', 'question-db', where));
         return li;
       }),
@@ -509,7 +513,9 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
       const tr = el('tr');
       const actions = el('td', 'actions');
       actions.append(button('Edit', () => editWorksheet(w.id)), button('Delete', () => deleteWorksheet(w), 'danger'));
-      tr.append(el('td', '', w.title), el('td', 'num', String(w.questions)), actions);
+      const title = el('td', '', w.title);
+      if (w.language === 'java') title.append(el('span', 'badge badge-change', 'Java'));
+      tr.append(title, el('td', 'num', String(w.questions)), actions);
       body.append(tr);
     }
   }
@@ -580,13 +586,29 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
       kind.append(
         option('select', 'Students answer with one SELECT query'),
         option('change', 'Students change tables (CREATE, ALTER, INSERT, UPDATE, DELETE)'),
+        option('java', 'Students write a Java program (its output is checked)'),
       );
-      kind.value = change ? 'change' : 'select';
+      kind.value = q.kind ?? 'select';
       kind.addEventListener('change', () => {
         q.kind = kind.value;
         if (q.kind === 'select' && !q.database && names.length > 0) q.database = names[0];
+        if (q.kind === 'java') {
+          q.match ??= 'exact';
+          q.tests ??= [''];
+        }
         renderEditor();
       });
+
+      const promptLabel = el('label', '', 'Question shown to students');
+      promptLabel.htmlFor = promptId;
+      const kindLabel = el('label', '', 'Type');
+      kindLabel.htmlFor = kindId;
+      if (q.kind === 'java') {
+        prompt.placeholder = 'Write a program that reads a number n and prints its factorial as "Factorial = 120".';
+        item.append(head, promptLabel, prompt, kindLabel, kind, ...javaFields(q, index));
+        list.append(item);
+        return;
+      }
 
       const dbId = `ws-db-${index}`;
       const db = el('select');
@@ -628,10 +650,6 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
       });
       orderLabel.append(order, el('span', '', 'Row order matters (the question asks for ORDER BY)'));
 
-      const promptLabel = el('label', '', 'Question shown to students');
-      promptLabel.htmlFor = promptId;
-      const kindLabel = el('label', '', 'Type');
-      kindLabel.htmlFor = kindId;
       const dbLabel = el('label', '', change ? 'Students start from' : 'Database');
       dbLabel.htmlFor = dbId;
       const sqlLabel = el(
@@ -664,6 +682,87 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     });
   }
 
+  // The parts of a Java question: the teacher's program, how outputs are
+  // compared and the test inputs. The program's output for each input is
+  // shown once the worksheet is saved.
+  function javaFields(q, index) {
+    const programId = `ws-java-${index}`;
+    const program = el('textarea');
+    program.id = programId;
+    program.rows = 8;
+    program.spellcheck = false;
+    program.classList.add('code');
+    program.value = q.referenceSql;
+    program.placeholder = 'import java.util.Scanner;\n\npublic class Factorial {\n    public static void main(String[] args) {\n        ...\n    }\n}';
+    program.addEventListener('input', () => {
+      q.referenceSql = program.value;
+    });
+    const programLabel = el('label', '', 'Your answer program (students see only the question)');
+    programLabel.htmlFor = programId;
+
+    const matchId = `ws-match-${index}`;
+    const match = el('select');
+    match.id = matchId;
+    match.append(
+      option('exact', 'Exactly the same output, line by line'),
+      option('last-line', 'Only the last line printed (prompts like "Enter n:" do not count)'),
+    );
+    match.value = q.match ?? 'exact';
+    match.addEventListener('change', () => {
+      q.match = match.value;
+    });
+    const matchLabel = el('label', '', 'Correct when the student program prints');
+    matchLabel.htmlFor = matchId;
+
+    const tests = el('div', 'java-tests');
+    const inputs = q.tests ?? [''];
+    q.tests = inputs;
+    inputs.forEach((value, t) => {
+      const row = el('div', 'java-test-row');
+      const inputId = `ws-test-${index}-${t}`;
+      const label = el('label', '', `Test ${t + 1} input`);
+      label.htmlFor = inputId;
+      const box = el('textarea');
+      box.id = inputId;
+      box.rows = 2;
+      box.spellcheck = false;
+      box.classList.add('code');
+      box.value = value;
+      box.placeholder = t === 0 ? 'What the program reads, one value per line (leave empty if it reads nothing)' : '';
+      box.addEventListener('input', () => {
+        inputs[t] = box.value;
+      });
+      const head = el('div', 'row spread');
+      head.append(label);
+      if (inputs.length > 1) {
+        const remove = button('Remove', () => {
+          inputs.splice(t, 1);
+          renderEditor();
+        }, 'link');
+        remove.setAttribute('aria-label', `Remove test ${t + 1}`);
+        head.append(remove);
+      }
+      row.append(head, box);
+      const expected = q.expectedOutputs?.[t];
+      if (typeof expected === 'string' && q.savedTests?.[t] === value) {
+        row.append(el('span', 'muted small', 'Your program prints:'), el('pre', 'java-output', expected === '' ? '(nothing)' : expected));
+      }
+      tests.append(row);
+    });
+    const add = button('+ Add a test input', () => {
+      inputs.push('');
+      renderEditor();
+    });
+    add.disabled = inputs.length >= MAX_JAVA_TESTS;
+
+    const help = el(
+      'p',
+      'muted small',
+      'Students\' programs are run on every test input and must print what yours prints. Any class name works. Spaces at the end of a line and blank lines at the end are ignored. Students see each test\'s input and what their own program printed, never your output.',
+    );
+    return [programLabel, program, matchLabel, match, tests, add, help];
+  }
+
   function moveQuestion(index, delta) {
     const [q] = editing.questions.splice(index, 1);
     editing.questions.splice(index + delta, 0, q);
@@ -689,7 +788,9 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
   async function editWorksheet(id) {
     const data = await guarded('worksheet-status', () => api('/api/teacher/worksheet/get', { method: 'POST', body: { id } }));
     if (!data) return;
-    editing = data;
+    // The test inputs as saved, so expected outputs show only for inputs
+    // that have not been edited since.
+    editing = { ...data, questions: data.questions.map((q) => ({ ...q, savedTests: q.tests ? [...q.tests] : null })) };
     importer.reset();
     hideDetails('worksheet-errors');
     setStatus('worksheet-status', '');
@@ -700,7 +801,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
   async function saveWorksheet() {
     editing.title = $('worksheet-title').value;
     hideDetails('worksheet-errors');
-    if (practicalNames().length === 0 && editing.questions.some((q) => q.kind !== 'change')) {
+    if (practicalNames().length === 0 && editing.questions.some((q) => q.kind === 'select')) {
       setStatus(
         'worksheet-status',
         'Create a practical database first (Practical databases tab), then pick it for each question.',
@@ -716,7 +817,8 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
         prompt: q.prompt,
         database: q.kind === 'change' && !q.database ? null : q.database,
         referenceSql: q.referenceSql,
-        orderMatters: q.kind !== 'change' && q.orderMatters,
+        orderMatters: q.kind === 'select' && q.orderMatters,
+        ...(q.kind === 'java' ? { database: null, match: q.match ?? 'exact', tests: q.tests ?? [''] } : {}),
       })),
     };
     $('worksheet-save').disabled = true;

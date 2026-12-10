@@ -20,7 +20,9 @@
     </header>
 
     <main id="console-view" class="console" hidden>
+      <nav class="q-rail" id="q-rail" aria-label="Practical questions" hidden></nav>
       <div class="workspace">
+        <section class="question-card" id="question-card" aria-live="polite" hidden></section>
         <section class="editor-panel" aria-label="Java program">
           <div class="editor-head">
             <span class="prompt">java&gt;</span>
@@ -36,6 +38,8 @@
           </div>
           <div class="editor-actions">
             <button type="button" class="primary" id="run">Run <span class="shortcut"><span class="mod-key">Ctrl</span>+Enter</span></button>
+            <button type="button" class="check" id="check" hidden>Check answer</button>
+            <button type="button" class="submit" id="submit" hidden>✓ Submit answer</button>
             <button type="button" class="ghost" id="clear">Clear output</button>
           </div>
         </section>
