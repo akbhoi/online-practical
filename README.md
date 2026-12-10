@@ -127,6 +127,23 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   lab server is switched off" is let in by themselves once the teacher powers
   it on. Reloads that pages make by themselves do not count as activity for
   the idle power-off.
+* **Java practice.** SQL and Java are separate pages (`/` and `/java.html`);
+  an **SQL | Java** switch in the middle of the top bar moves between them,
+  and SQL is where students land. Login, the name question and "the lab
+  server is off" stay on the SQL page, which sends students back to the Java
+  page when they came from it. On the Java page
+  students write a program with any class name, type what it reads with
+  `Scanner` in the Input box and press Run; they see what it printed, javac's
+  own compile errors or the exception, like a terminal. Programs are compiled
+  and run on the VM by the [Java runner](java-runner/README.md), each run in a
+  fresh JVM inside a sandbox with no network and strict time, memory and
+  output limits. Java runs go into the same history as queries, marked
+  *Java* on the teacher page, and count against the same per-minute limit.
+  The gateway finds the runner through `JAVA_RUNNER_SOCKET`; without it the
+  Java tab answers that Java is not available. Java worksheets (questions
+  checked against test cases) come next.
+
+  ![Java mode](docs/screenshots/java-console.png)
 * **The browser never talks to MySQL**, and MySQL does not listen on any
   network port. The VM has no inbound ports except SSH through Google IAP.
 
@@ -163,7 +180,7 @@ rate limited, so it needs no slow hash and works while the VM is off.
 | [`frontend/`](frontend) | Student console (`index.html`) and teacher page (`teacher.html`); Vite + CodeMirror 6 |
 | [`worker/`](worker) | Cloudflare Worker: sessions, origin checks, signs requests to the gateway, live updates (`LiveHub` Durable Object) |
 | [`gateway/`](gateway) | Node.js query gateway that runs on the VM; tests against a real MySQL |
-| [`java-runner/`](java-runner) | Compiles and runs students' Java programs in a sandbox, for the Java mode (in progress) |
+| [`java-runner/`](java-runner) | Compiles and runs students' Java programs in a sandbox, for the Java mode |
 | [`docs/examples/prac_school.sql`](docs/examples/prac_school.sql) | Sample practical database (`STUDENT`, `EMP`, `DEPT`) to paste into the teacher page |
 | [`infra/gcp/create-vm.sh`](infra/gcp/create-vm.sh) | Creates the GCP VM, firewall rule and snapshot schedule |
 | [`infra/vm/provision.sh`](infra/vm/provision.sh) | Installs and configures MySQL, the gateway and `cloudflared` on the VM |

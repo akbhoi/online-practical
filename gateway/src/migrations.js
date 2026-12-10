@@ -128,9 +128,21 @@ async function migrateQuestions(pool, database, logger) {
   }
 }
 
+// Java runs go into the same history as queries, marked by language.
+async function migrateQueryLog(pool, database, logger) {
+  if (!(await columnInfo(pool, database, 'query_log', 'language'))) {
+    logger.log('Migrating query history: adding Java runs');
+    await pool.query(
+      `ALTER TABLE ${mysql.escapeId(database)}.query_log ADD COLUMN language ENUM('sql', 'java') NOT NULL DEFAULT 'sql'
+         COMMENT 'java: sql_text holds a Java program' AFTER ran_at`,
+    );
+  }
+}
+
 // Runs after admin-schema.sql and progress-schema.sql have been applied.
 export async function migrateAdminDatabase(pool, database, { logger = console } = {}) {
   await migrateStudents(pool, database, logger);
   await migrateSessions(pool, database, logger);
   await migrateQuestions(pool, database, logger);
+  await migrateQueryLog(pool, database, logger);
 }

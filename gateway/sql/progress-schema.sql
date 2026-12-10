@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS query_log (
   session_id    INT UNSIGNED      NULL COMMENT 'Practical running at the time, if any',
   question_id   INT UNSIGNED      NULL COMMENT 'Set when the query was a worksheet answer',
   ran_at        TIMESTAMP(3)      NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  language      ENUM('sql', 'java') NOT NULL DEFAULT 'sql' COMMENT 'java: sql_text holds a Java program',
   database_name VARCHAR(64)       NULL,
   sql_text      VARCHAR(2000)     NOT NULL COMMENT 'Cut to 2000 characters',
   statements    SMALLINT UNSIGNED NOT NULL,

@@ -43,6 +43,8 @@ export function loadConfig(env = process.env) {
     studentDbPasswordKey: secret(env, 'STUDENT_DB_PASSWORD_KEY'),
     // File touched on console activity, read by the VM's idle power-off.
     activityFile: env.ACTIVITY_FILE?.trim() || null,
+    // Unix socket of the Java runner (java-runner/); unset: no Java mode.
+    javaRunnerSocket: env.JAVA_RUNNER_SOCKET?.trim() || null,
     mysql: Object.freeze({
       socketPath,
       adminUser: required(env, 'MYSQL_ADMIN_USER'),

@@ -401,6 +401,20 @@ const routes: Record<string, Handler> = {
     return json(env, 200, result);
   },
 
+  // Java free practice: the program and what it reads from System.in.
+  'POST /api/java/run': async (request, env) => {
+    const session = await requireSession(request, env, 'student');
+    const body = await readJson(request);
+    if (typeof body.source !== 'string') throw new HttpError(400, 'source is required');
+    if (body.input !== undefined && typeof body.input !== 'string') throw new HttpError(400, 'input must be text');
+    const result = await callGateway(env, '/v1/student/java/run', {
+      ...studentCaller(request, session),
+      source: body.source,
+      input: body.input ?? '',
+    });
+    return json(env, 200, result);
+  },
+
   'GET /api/databases': async (request, env) => {
     const session = await requireSession(request, env, 'student');
     return json(
@@ -551,6 +565,7 @@ const routeHints: Record<string, (source: HintSource) => Hint[]> = {
   'POST /api/login': () => [{ to: 'teacher', topics: ['students'] }],
   'POST /api/name': () => [{ to: 'teacher', topics: ['students', 'progress'] }],
   'POST /api/query': () => STUDENT_PROGRESS,
+  'POST /api/java/run': () => STUDENT_PROGRESS,
   'POST /api/check': () => STUDENT_PROGRESS,
   'POST /api/submit': () => STUDENT_PROGRESS,
   'POST /api/workspace/reset': ({ studentId }) => [

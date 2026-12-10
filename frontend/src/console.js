@@ -14,6 +14,13 @@ const views = {
   console: document.getElementById('console-view'),
 };
 const who = document.getElementById('who');
+const pageSwitch = document.getElementById('page-switch');
+// Set when the Java page sent the student here to log in: they go back
+// there once they are in.
+const returnToJava = new URLSearchParams(window.location.search).get('next') === 'java';
+// While a practical runs (not paused) the SQL | Java switch is hidden, so
+// students stay on the practical.
+let practicalRunning = false;
 const whoRoll = document.getElementById('who-roll');
 const whoDb = document.getElementById('who-db');
 const prompt = document.getElementById('prompt');
@@ -43,6 +50,10 @@ const worksheet = createWorksheet({
     loadDatabases();
   },
   onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
+  onPracticalRunning: (running) => {
+    practicalRunning = running;
+    pageSwitch.hidden = views.console.hidden || running;
+  },
   // A practical started, ended, paused or resumed: its databases and the
   // student's class may have changed too.
   onPracticalChanged: () => {
@@ -69,6 +80,7 @@ let databases = { own: [], practical: [] };
 function show(name) {
   for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
   who.hidden = name !== 'console';
+  pageSwitch.hidden = name !== 'console' || practicalRunning;
 }
 
 function showDatabase(database) {
@@ -112,6 +124,10 @@ async function loadDatabases({ quiet = false } = {}) {
 
 // A student with no name on file types it once before the console opens.
 function startSession(me) {
+  if (me.name && returnToJava) {
+    window.location.replace('/java.html');
+    return;
+  }
   if (me.name) {
     startConsole(me);
     return;
@@ -376,7 +392,7 @@ document.getElementById('name-form').addEventListener('submit', async (event) =>
   submit.disabled = true;
   try {
     const name = document.getElementById('full-name').value;
-    startConsole(await api('/api/name', { method: 'POST', body: { name } }));
+    startSession(await api('/api/name', { method: 'POST', body: { name } }));
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       showLogin('Your session has ended. Please log in again.');

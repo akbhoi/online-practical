@@ -6,6 +6,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         console: resolve(import.meta.dirname, 'index.html'),
+        java: resolve(import.meta.dirname, 'java.html'),
         teacher: resolve(import.meta.dirname, 'teacher.html'),
       },
     },
