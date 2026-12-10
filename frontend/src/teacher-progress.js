@@ -547,11 +547,13 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     return { id: null, kind, prompt: '', database: names[0] ?? '', referenceSql: '', orderMatters: false };
   }
 
-  // Adds an empty question of this kind. The untouched question a new
-  // worksheet starts with is replaced, so a Java worksheet does not begin
-  // with an empty SQL question.
+  // Adds an empty question of this kind. When the worksheet holds only the
+  // untouched question a new worksheet starts with, that one is replaced, so
+  // a Java worksheet does not begin with an empty SQL question.
   function addQuestion(kind) {
-    editing.questions = editing.questions.filter((q) => !isBlank(q) || q.kind === kind);
+    if (editing.questions.length === 1 && isBlank(editing.questions[0]) && editing.questions[0].kind !== kind) {
+      editing.questions = [];
+    }
     editing.questions.push(blankQuestion(kind));
     renderEditor();
     $(`ws-prompt-${editing.questions.length - 1}`)?.focus();
