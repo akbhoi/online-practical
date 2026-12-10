@@ -37,7 +37,8 @@ export class Semaphore {
     return new Promise((resolve, reject) => {
       const entry = { resolve, timer: null };
       entry.timer = setTimeout(() => {
-        this.waiting.splice(this.waiting.indexOf(entry), 1);
+        const index = this.waiting.indexOf(entry);
+        if (index !== -1) this.waiting.splice(index, 1);
         reject(new BusyError('Waited too long for a free slot'));
       }, this.waitMs);
       this.waiting.push(entry);

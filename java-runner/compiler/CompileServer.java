@@ -156,7 +156,10 @@ public final class CompileServer {
             if (m.getReturnType() == null || !m.getReturnType().toString().equals("void")) continue;
             List<? extends VariableTree> params = m.getParameters();
             if (params.size() != 1) continue;
-            String paramType = params.get(0).getType().toString().replace(" ", "");
+            // getType() is null for a parameter written without a type.
+            Tree paramTypeTree = params.get(0).getType();
+            if (paramTypeTree == null) continue;
+            String paramType = paramTypeTree.toString().replace(" ", "");
             if (paramType.equals("String[]") || paramType.equals("java.lang.String[]")
                 || paramType.equals("String...") || paramType.equals("java.lang.String...")) {
                 return true;

@@ -140,6 +140,12 @@ public class Factorial {
     assert.match(result.compile.errors, /More than one class has a main method \(A, B\)/);
   });
 
+  it('reports a main method written without parameter types as a compile error', async () => {
+    const result = await run('public class A { public static void main(args) { } }');
+    assert.equal(result.compile.ok, false);
+    assert.match(result.compile.errors, /^A\.java:1: error: <identifier> expected\n/);
+  });
+
   it('explains a missing main method', async () => {
     const result = await run('public class Area { static double area(double r) { return Math.PI * r * r; } }');
     assert.equal(result.compile.ok, false);

@@ -76,7 +76,8 @@ export function spawnSandboxed(config, { binds = [], command, cpuSeconds, addres
 // process group ends the sandbox's first process, and the kernel then ends
 // every process in its PID namespace.
 export function killSandbox(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  // No pid: the process never started, so there is nothing to kill.
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   try {
     process.kill(-child.pid, 'SIGKILL');
   } catch (error) {
