@@ -163,6 +163,7 @@ rate limited, so it needs no slow hash and works while the VM is off.
 | [`frontend/`](frontend) | Student console (`index.html`) and teacher page (`teacher.html`); Vite + CodeMirror 6 |
 | [`worker/`](worker) | Cloudflare Worker: sessions, origin checks, signs requests to the gateway, live updates (`LiveHub` Durable Object) |
 | [`gateway/`](gateway) | Node.js query gateway that runs on the VM; tests against a real MySQL |
+| [`java-runner/`](java-runner) | Compiles and runs students' Java programs in a sandbox, for the Java mode (in progress) |
 | [`docs/examples/prac_school.sql`](docs/examples/prac_school.sql) | Sample practical database (`STUDENT`, `EMP`, `DEPT`) to paste into the teacher page |
 | [`infra/gcp/create-vm.sh`](infra/gcp/create-vm.sh) | Creates the GCP VM, firewall rule and snapshot schedule |
 | [`infra/vm/provision.sh`](infra/vm/provision.sh) | Installs and configures MySQL, the gateway and `cloudflared` on the VM |
