@@ -13,8 +13,8 @@ const POLL_LIVE_MS = 60000;
 const PROGRESS_THROTTLE_MS = 3000;
 const STUCK_ERRORS = 3;
 const IDLE_MINUTES = 10;
-// The gateway's limit (java-check.js).
-const MAX_JAVA_TESTS = 10;
+// Every Java question has exactly this many test inputs (java-check.js).
+const JAVA_TESTS = 4;
 
 const $ = (id) => document.getElementById(id);
 
@@ -594,7 +594,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
         if (q.kind === 'select' && !q.database && names.length > 0) q.database = names[0];
         if (q.kind === 'java') {
           q.match ??= 'exact';
-          q.tests ??= [''];
+          q.tests ??= Array(JAVA_TESTS).fill('');
         }
         renderEditor();
       });
@@ -682,9 +682,9 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     });
   }
 
-  // The parts of a Java question: the teacher's program, how outputs are
-  // compared and the test inputs. The program's output for each input is
-  // shown once the worksheet is saved.
+  // The parts of a Java question: the teacher's program, the starter code
+  // students begin with, how outputs are compared and the four test inputs.
+  // The program's output for each input is shown once the worksheet is saved.
   function javaFields(q, index) {
     const programId = `ws-java-${index}`;
     const program = el('textarea');
@@ -697,8 +697,22 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     program.addEventListener('input', () => {
       q.referenceSql = program.value;
     });
-    const programLabel = el('label', '', 'Your answer program (students see only the question)');
+    const programLabel = el('label', '', 'Your answer program (students never see it)');
     programLabel.htmlFor = programId;
+
+    const starterId = `ws-starter-${index}`;
+    const starter = el('textarea');
+    starter.id = starterId;
+    starter.rows = 6;
+    starter.spellcheck = false;
+    starter.classList.add('code');
+    starter.value = q.starter ?? '';
+    starter.placeholder = 'import java.util.Scanner;\n\npublic class Factorial {\n    public static void main(String[] args) {\n        Scanner in = new Scanner(System.in);\n        // read n and print its factorial\n    }\n}';
+    starter.addEventListener('input', () => {
+      q.starter = starter.value;
+    });
+    const starterLabel = el('label', '', 'Starter code students begin with (optional; blank gives a plain class with main)');
+    starterLabel.htmlFor = starterId;
 
     const matchId = `ws-match-${index}`;
     const match = el('select');
@@ -715,7 +729,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     matchLabel.htmlFor = matchId;
 
     const tests = el('div', 'java-tests');
-    const inputs = q.tests ?? [''];
+    const inputs = Array.from({ length: JAVA_TESTS }, (_, t) => q.tests?.[t] ?? '');
     q.tests = inputs;
     inputs.forEach((value, t) => {
       const row = el('div', 'java-test-row');
@@ -732,35 +746,19 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
       box.addEventListener('input', () => {
         inputs[t] = box.value;
       });
-      const head = el('div', 'row spread');
-      head.append(label);
-      if (inputs.length > 1) {
-        const remove = button('Remove', () => {
-          inputs.splice(t, 1);
-          renderEditor();
-        }, 'link');
-        remove.setAttribute('aria-label', `Remove test ${t + 1}`);
-        head.append(remove);
-      }
-      row.append(head, box);
+      row.append(label, box);
       const expected = q.expectedOutputs?.[t];
       if (typeof expected === 'string' && q.savedTests?.[t] === value) {
         row.append(el('span', 'muted small', 'Your program prints:'), el('pre', 'java-output', expected === '' ? '(nothing)' : expected));
       }
       tests.append(row);
     });
-    const add = button('+ Add a test input', () => {
-      inputs.push('');
-      renderEditor();
-    });
-    add.disabled = inputs.length >= MAX_JAVA_TESTS;
-
     const help = el(
       'p',
       'muted small',
-      'Students\' programs are run on every test input and must print what yours prints. Any class name works. Spaces at the end of a line and blank lines at the end are ignored. Students see each test\'s input and what their own program printed, never your output.',
+      `Students see the ${JAVA_TESTS} test inputs. Their program is run on each one and must print what yours prints. Any class name works. Spaces at the end of a line and blank lines at the end are ignored, and numbers may differ by up to 0.01 (12.5 matches 12.50). Students see what their own program printed, never your output.`,
     );
-    return [programLabel, program, matchLabel, match, tests, add, help];
+    return [programLabel, program, starterLabel, starter, matchLabel, match, tests, help];
   }
 
   function moveQuestion(index, delta) {
@@ -818,7 +816,9 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
         database: q.kind === 'change' && !q.database ? null : q.database,
         referenceSql: q.referenceSql,
         orderMatters: q.kind === 'select' && q.orderMatters,
-        ...(q.kind === 'java' ? { database: null, match: q.match ?? 'exact', tests: q.tests ?? [''] } : {}),
+        ...(q.kind === 'java'
+          ? { database: null, match: q.match ?? 'exact', tests: q.tests ?? Array(JAVA_TESTS).fill(''), starter: q.starter ?? null }
+          : {}),
       })),
     };
     $('worksheet-save').disabled = true;

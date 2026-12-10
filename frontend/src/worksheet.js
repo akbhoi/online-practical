@@ -81,6 +81,10 @@ export function createWorksheet({
   renderError = renderFailure,
   // Called after the questions are drawn, e.g. when another one is chosen.
   onRender,
+  // What the box starts with for a question nobody has typed in yet.
+  starterFor,
+  // Whether the box holds nothing the student typed.
+  isBlank = (text) => text.trim() === '',
 }) {
   let timer = null;
   let pollMs = POLL_FAST_MS;
@@ -315,7 +319,7 @@ export function createWorksheet({
     selectedId = questionId;
     checked = null;
     const question = selected();
-    if (question && !keepText) setSql(drafts.get(question.id) ?? question.lastRun ?? '');
+    if (question && !keepText) setSql(drafts.get(question.id) ?? question.lastRun ?? starterFor?.(question) ?? '');
     if (question) onQuestionDatabase(question.database);
     render();
     focusEditor();
@@ -358,7 +362,7 @@ export function createWorksheet({
     }
     // On the first load, keep whatever is already typed in the box; an empty
     // box gets the last query run for the question.
-    select(fallback.id, { keepText: selectedId === null && getSql().trim() !== '' });
+    select(fallback.id, { keepText: selectedId === null && !isBlank(getSql()) });
   }
 
   async function refresh({ force = false } = {}) {

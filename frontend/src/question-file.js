@@ -8,17 +8,29 @@
 //   database       prac_* database the answer runs in    blank = default
 //   answer_sql     The teacher's answer query            required
 //   order_matters  yes / no (blank = no)                 optional
-//   type           select (blank) or change              optional
+//   type           select (blank), change or java        optional
 //
 // A "change" question asks students to create, alter or fill tables; its
 // answer_sql is the statements that make the change, and its database is
 // the practical database students start from ("empty" for none).
+//
+// A "java" question asks for a Java program. Its answer_sql (or
+// answer_program) column holds the teacher's program, and it uses these
+// columns instead of database and order_matters:
+//   test1 .. test4  What the program reads for each of the four tests
+//                   (blank: the program reads nothing)
+//   match          exact (blank) or last line            optional
+//   starter_code   What the student's Java box starts with  optional
+// A file holds either Java or SQL questions, not both.
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_PROMPT = 1000;
 export const MAX_REFERENCE_SQL = 20000;
 export const MAX_QUESTIONS = 50;
 export const QUESTIONS_SHEET = 'Questions';
+export const JAVA_TESTS = 4;
+export const MAX_TEST_INPUT = 4000;
+export const MAX_STARTER_CODE = 4000;
 const PRACTICAL_DB_PATTERN = /^prac_[a-z0-9_]{1,59}$/;
 
 export class QuestionFileError extends Error {}
@@ -29,14 +41,29 @@ export const COLUMNS = [
   {
     key: 'referenceSql',
     header: 'answer_sql',
-    aliases: ['answersql', 'answer', 'answerquery', 'referencesql', 'expectedsql', 'solution', 'solutionsql', 'sql', 'query'],
+    aliases: [
+      'answersql', 'answer', 'answerquery', 'referencesql', 'expectedsql', 'solution', 'solutionsql', 'sql', 'query',
+      'answerprogram', 'program', 'answercode', 'solutioncode', 'code', 'javaprogram',
+    ],
   },
   { key: 'orderMatters', header: 'order_matters', aliases: ['ordermatters', 'order', 'ordered', 'roworder', 'rowordermatters'] },
   { key: 'kind', header: 'type', aliases: ['type', 'kind', 'questiontype', 'answertype'] },
+  { key: 'starter', header: 'starter_code', aliases: ['startercode', 'starter', 'starterprogram', 'skeleton'] },
+  { key: 'match', header: 'match', aliases: ['match', 'outputmatch', 'matching', 'compare', 'comparison'] },
+  ...Array.from({ length: JAVA_TESTS }, (_, i) => ({
+    key: `test${i + 1}`,
+    header: `test${i + 1}`,
+    aliases: [`test${i + 1}`, `input${i + 1}`, `testinput${i + 1}`, `test${i + 1}input`],
+  })),
 ];
+// The columns of the SQL template.
+const SQL_HEADERS = ['question', 'database', 'answer_sql', 'order_matters', 'type'];
 
 const SELECT_WORDS = new Set(['', 'select', 'query', 'selectquery', 'dql']);
 const CHANGE_WORDS = new Set(['change', 'changes', 'changetables', 'ddl', 'dml', 'ddldml', 'modify', 'update']);
+const JAVA_WORDS = new Set(['java', 'javaprogram', 'program']);
+const EXACT_WORDS = new Set(['', 'exact', 'exactly', 'whole', 'wholeoutput', 'all', 'full']);
+const LAST_LINE_WORDS = new Set(['lastline', 'last', 'lastlineonly', 'finalline']);
 const EMPTY_DATABASE_WORDS = new Set(['empty', 'none', 'emptydatabase', 'blankdatabase']);
 
 // Columns that only number the rows; skipped without a warning.
@@ -158,6 +185,17 @@ export function parseJsonQuestions(text) {
     if (typeof data.title === 'string') title = data.title;
     list = data.questions;
   }
+  // "tests": ["5", "10", ...] becomes the test1 .. test4 columns.
+  if (Array.isArray(list)) {
+    list = list.map((item) => {
+      if (!item || typeof item !== 'object' || !Array.isArray(item.tests)) return item;
+      const { tests, ...rest } = item;
+      tests.forEach((value, i) => {
+        rest[`test${i + 1}`] = value;
+      });
+      return rest;
+    });
+  }
   if (!Array.isArray(list)) throw new QuestionFileError('The JSON file must be a list of questions, or { "title": ..., "questions": [...] }');
   // Keys are matched to columns per object, so a list that says "question"
   // in some items and "prompt" in others still lines up.
@@ -221,7 +259,32 @@ function parseKind(value) {
   const key = headerKey(value);
   if (SELECT_WORDS.has(key)) return 'select';
   if (CHANGE_WORDS.has(key)) return 'change';
+  if (JAVA_WORDS.has(key)) return 'java';
   return null;
+}
+
+function parseMatch(value) {
+  const key = headerKey(value);
+  if (EXACT_WORDS.has(key)) return 'exact';
+  if (LAST_LINE_WORDS.has(key)) return 'last-line';
+  return null;
+}
+
+// The Java parts of a row: its four test inputs, how output is compared and
+// the starter code. Adds problems to errors.
+function javaParts(cell, columns, errors) {
+  const missing = Array.from({ length: JAVA_TESTS }, (_, i) => `test${i + 1}`).filter((key) => columns[key] === undefined);
+  if (missing.length > 0) errors.push(`a Java question needs the columns test1 to test${JAVA_TESTS} (missing: ${missing.join(', ')})`);
+  const tests = Array.from({ length: JAVA_TESTS }, (_, i) => cell(`test${i + 1}`).replace(/\r\n?/g, '\n'));
+  tests.forEach((input, i) => {
+    if (input.length > MAX_TEST_INPUT) errors.push(`test${i + 1} is longer than ${MAX_TEST_INPUT} characters`);
+  });
+  const rawMatch = cell('match');
+  const match = parseMatch(rawMatch);
+  if (match === null) errors.push(`match must be exact or last line, not "${rawMatch}"`);
+  const starter = cell('starter').replace(/\r\n?/g, '\n');
+  if (starter.length > MAX_STARTER_CODE) errors.push(`the starter code is longer than ${MAX_STARTER_CODE} characters`);
+  return { tests, match: match ?? 'exact', starter: starter === '' ? null : starter };
 }
 
 function parseOrder(value) {
@@ -233,13 +296,17 @@ function parseOrder(value) {
 
 // Checks every data row. Returns
 //   { questions: [{ line, kind, prompt, database, usedDefault, referenceSql, orderMatters, errors, duplicateOf }], warnings }
-// database is null for a change question that starts from an empty database.
+// database is null for a change question that starts from an empty database
+// and for a Java question; a Java question also has tests, match and starter.
 // A row is imported only when its errors list is empty.
 export function checkRows(rows, { practicalNames, defaultDatabase }) {
   const { headerIndex, columns, ignored } = mapHeader(rows);
   const known = new Set(practicalNames);
   const warnings = ignored.length ? [`These columns are not used and were skipped: ${ignored.join(', ')}`] : [];
-  if (columns.database === undefined) {
+  const dataRows = rows.slice(headerIndex + 1);
+  const kindOf = (row) => (columns.kind === undefined ? 'select' : parseKind(String(row.cells[columns.kind] ?? '').trim()));
+  const javaFile = dataRows.some((row) => kindOf(row) === 'java');
+  if (columns.database === undefined && !javaFile) {
     warnings.push(
       defaultDatabase
         ? `The file has no database column; every question uses ${defaultDatabase}.`
@@ -248,7 +315,9 @@ export function checkRows(rows, { practicalNames, defaultDatabase }) {
   }
   const seenPrompts = new Map();
   const questions = [];
-  for (const row of rows.slice(headerIndex + 1)) {
+  // The first question decides whether the file is Java or SQL.
+  let language = null;
+  for (const row of dataRows) {
     const cell = (key) => (columns[key] === undefined ? '' : String(row.cells[columns[key]] ?? '').trim());
     if (!row.invalid && row.cells.every((c) => String(c).trim() === '')) continue;
     const errors = [];
@@ -261,13 +330,30 @@ export function checkRows(rows, { practicalNames, defaultDatabase }) {
     const rawKind = cell('kind');
     let kind = parseKind(rawKind);
     if (kind === null) {
-      errors.push(`type must be select or change, not "${rawKind}"`);
+      errors.push(`type must be select, change or java, not "${rawKind}"`);
       kind = 'select';
+    }
+    const rowLanguage = kind === 'java' ? 'java' : 'sql';
+    language ??= rowLanguage;
+    if (rowLanguage !== language) {
+      errors.push(`a worksheet has either Java or SQL questions; this file starts with ${language === 'java' ? 'Java' : 'SQL'} ones`);
     }
 
     const referenceSql = cell('referenceSql').replace(/\r\n?/g, '\n');
-    if (referenceSql === '') errors.push('the answer query is empty');
-    else if (referenceSql.length > MAX_REFERENCE_SQL) errors.push(`the answer query is longer than ${MAX_REFERENCE_SQL} characters`);
+    const what = kind === 'java' ? 'answer program' : 'answer query';
+    if (referenceSql === '') errors.push(`the ${what} is empty`);
+    else if (referenceSql.length > MAX_REFERENCE_SQL) errors.push(`the ${what} is longer than ${MAX_REFERENCE_SQL} characters`);
+
+    if (kind === 'java') {
+      const java = javaParts(cell, columns, errors);
+      const promptKey = prompt.toLowerCase().replace(/\s+/g, ' ');
+      const duplicateOf = prompt === '' ? undefined : seenPrompts.get(promptKey);
+      if (prompt !== '' && duplicateOf === undefined) seenPrompts.set(promptKey, row.line);
+      questions.push({
+        line: row.line, kind, prompt, database: null, usedDefault: false, referenceSql, orderMatters: false, errors, duplicateOf, ...java,
+      });
+      continue;
+    }
 
     let database = cell('database').toLowerCase();
     const usedDefault = database === '';
@@ -359,7 +445,104 @@ export function templateExamples(database) {
 }
 
 export function templateHeader() {
-  return COLUMNS.map((c) => c.header);
+  return SQL_HEADERS;
+}
+
+// --------------------------------------------------------- Java template
+
+const FACTORIAL = `import java.util.Scanner;
+
+public class Factorial {
+    public static void main(String[] args) {
+        Scanner in = new Scanner(System.in);
+        System.out.print("Enter n: ");
+        int n = in.nextInt();
+        long f = 1;
+        for (int i = 2; i <= n; i++) f *= i;
+        System.out.println("Factorial = " + f);
+    }
+}`;
+
+const FACTORIAL_STARTER = `import java.util.Scanner;
+
+public class Factorial {
+    public static void main(String[] args) {
+        Scanner in = new Scanner(System.in);
+        // Read n, then print "Factorial = " and n!
+    }
+}`;
+
+const AVERAGE = `import java.util.Scanner;
+
+public class Average {
+    public static void main(String[] args) {
+        Scanner in = new Scanner(System.in);
+        double a = in.nextDouble(), b = in.nextDouble(), c = in.nextDouble();
+        System.out.println("Average = " + (a + b + c) / 3);
+    }
+}`;
+
+const EVEN_ODD = `import java.util.Scanner;
+
+public class EvenOdd {
+    public static void main(String[] args) {
+        int n = new Scanner(System.in).nextInt();
+        if (n % 2 == 0) System.out.println(n + " is even");
+        else System.out.println(n + " is odd");
+    }
+}`;
+
+export function javaTemplateHeader() {
+  return ['question', 'type', 'answer_program', 'starter_code', 'match', ...Array.from({ length: JAVA_TESTS }, (_, i) => `test${i + 1}`)];
+}
+
+export function javaTemplateExamples() {
+  return [
+    ['Read a whole number n and print its factorial as "Factorial = 120".', 'java', FACTORIAL, FACTORIAL_STARTER, 'last line', '5', '0', '1', '10'],
+    ['Read three marks and print their average as "Average = 75.5".', 'java', AVERAGE, '', 'exact', '70 80 76.5', '100\n90\n80', '0 0 1', '33 33 34'],
+    ['Read a whole number and say whether it is even or odd, e.g. "7 is odd".', 'java', EVEN_ODD, '', 'exact', '7', '10', '0', '-3'],
+  ];
+}
+
+export function javaTemplateHelp() {
+  return [
+    ['How to fill in the Questions sheet (Java)'],
+    [''],
+    ['Column', 'What to put in it'],
+    ['question', 'Required. The question students see (up to 1000 characters).'],
+    ['type', 'java for every row. A worksheet has either Java or SQL questions, not both.'],
+    ['answer_program', 'Required. Your program that answers the question; any class name works. Students never see it. When you save the worksheet it is run on the four test inputs, and students must print what it prints.'],
+    ['starter_code', 'Optional. What the student\'s Java box starts with for this question, e.g. the class and main with a Scanner. Blank gives a plain class with main.'],
+    ['match', '"exact" (or blank): every line must match. "last line": only the last line printed must match, so prompts like "Enter n:" do not count.'],
+    ['test1 to test4', `Required columns. What the program reads for each test, one value per line or separated by spaces (blank: it reads nothing). Students see these inputs. Every question has exactly ${JAVA_TESTS} tests.`],
+    [''],
+    ['Spaces at the end of a line and blank lines at the end never count, and numbers may differ by up to 0.01 (12.5 matches 12.50).'],
+    [`One row per question, in the order students will see them. Keep the first row (the column names). At most ${MAX_QUESTIONS} questions.`],
+    ['You can also save this sheet as CSV or tab-separated text, or use a JSON list with the same keys ("tests" may be a list of four inputs).'],
+  ];
+}
+
+export function javaTemplateCsv() {
+  const rows = [javaTemplateHeader(), ...javaTemplateExamples()];
+  const field = (v) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  return `${rows.map((r) => r.map(field).join(',')).join('\r\n')}\r\n`;
+}
+
+export async function javaTemplateXlsx() {
+  const { writeXlsx } = await import('./xlsx.js');
+  return writeXlsx([
+    {
+      name: QUESTIONS_SHEET,
+      header: true,
+      widths: [50, 8, 70, 50, 12, 14, 14, 14, 14],
+      rows: [javaTemplateHeader(), ...javaTemplateExamples()],
+      validations: [
+        { range: 'B2:B1000', values: ['java'] },
+        { range: 'E2:E1000', values: ['exact', 'last line'] },
+      ],
+    },
+    { name: 'How to fill in', widths: [18, 110], rows: javaTemplateHelp() },
+  ]);
 }
 
 export function templateHelp(practicalNames) {

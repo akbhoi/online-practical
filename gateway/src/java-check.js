@@ -9,14 +9,27 @@ import { runProblem } from './java-client.js';
 //
 // Each question says how outputs are compared:
 //   exact      the whole output, line by line;
-//   last-line  only the last line printed, so prompts such as "Enter n: "
-//              and working shown before the answer do not count.
+//   last-line  only the last line printed, so working shown before the
+//              answer does not count. Prompts do not count either: a
+//              prompt printed with print() ends up at the start of the
+//              last line ("Enter n: Factorial = 120"), so anything up to the
+//              last ": " or "? " on that line is left out when the lines
+//              differ.
 // Either way, Windows line endings, spaces at the end of a line and blank
-// lines at the end of the output are ignored: students cannot see them.
+// lines at the end of the output are ignored: students cannot see them. And
+// numbers count as equal when they differ by at most NUMBER_TOLERANCE, so
+// 12.5 matches 12.50 and 33.33 matches 33.333.
+//
+// Every question has exactly TESTS_PER_QUESTION test inputs, shown to
+// students; this is practice, not marking, so nothing is hidden.
 
 export const OUTPUT_MATCHES = ['exact', 'last-line'];
-export const MAX_TESTS = 10;
+export const TESTS_PER_QUESTION = 4;
 export const MAX_TEST_INPUT = 4000;
+export const MAX_STARTER_CODE = 4000;
+export const NUMBER_TOLERANCE = 0.01;
+// A number as Java prints it: 5, -3, 12.50, 1.0E7.
+const NUMBER = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g;
 // Expected outputs are stored with the question, so they are kept small.
 export const MAX_EXPECTED_OUTPUT = 16 * 1024;
 
@@ -31,12 +44,40 @@ export function lastLine(text) {
   return lines[lines.length - 1].trim();
 }
 
-export function outputsMatch(expected, actual, match) {
-  if (match === 'last-line') return lastLine(expected) === lastLine(actual);
-  return normalizeOutput(expected) === normalizeOutput(actual);
+// Whether two lines are the same apart from numbers within the tolerance:
+// the text around the numbers must be identical.
+export function linesMatch(expected, actual) {
+  if (expected === actual) return true;
+  const expectedText = expected.split(NUMBER);
+  const actualText = actual.split(NUMBER);
+  if (expectedText.length !== actualText.length || expectedText.some((part, i) => part !== actualText[i])) return false;
+  const expectedNumbers = expected.match(NUMBER) ?? [];
+  const actualNumbers = actual.match(NUMBER) ?? [];
+  return expectedNumbers.every((n, i) => {
+    const a = Number(n);
+    const b = Number(actualNumbers[i]);
+    return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= NUMBER_TOLERANCE + 1e-9;
+  });
 }
 
-// Checks the test inputs and output match of a Java question from the
+// "Enter n: Factorial = 120" -> "Factorial = 120".
+export function withoutPrompt(line) {
+  const answer = line.replace(/^.*[:?]\s+(?=\S)/, '');
+  return answer === '' ? line : answer;
+}
+
+export function outputsMatch(expected, actual, match) {
+  if (match === 'last-line') {
+    const a = lastLine(expected);
+    const b = lastLine(actual);
+    return linesMatch(a, b) || linesMatch(withoutPrompt(a), withoutPrompt(b));
+  }
+  const expectedLines = normalizeOutput(expected).split('\n');
+  const actualLines = normalizeOutput(actual).split('\n');
+  return expectedLines.length === actualLines.length && expectedLines.every((line, i) => linesMatch(line, actualLines[i]));
+}
+
+// Checks the test inputs, output match and starter code of a Java question from the
 // teacher page. Inputs keep their spaces (a program may read them) but get
 // Unix line endings.
 export function validateJavaTests(q, label) {
@@ -44,9 +85,10 @@ export function validateJavaTests(q, label) {
   if (!OUTPUT_MATCHES.includes(match)) {
     throw new ValidationError(`${label}: choose how outputs are compared ("exact" or "last-line")`);
   }
-  const tests = q.tests === undefined || q.tests === null ? [''] : q.tests;
-  if (!Array.isArray(tests) || tests.length === 0) throw new ValidationError(`${label}: add at least one test input`);
-  if (tests.length > MAX_TESTS) throw new ValidationError(`${label}: a question can have at most ${MAX_TESTS} test inputs`);
+  const tests = q.tests;
+  if (!Array.isArray(tests) || tests.length !== TESTS_PER_QUESTION) {
+    throw new ValidationError(`${label}: give exactly ${TESTS_PER_QUESTION} test inputs`);
+  }
   const inputs = tests.map((input, i) => {
     if (typeof input !== 'string') throw new ValidationError(`${label}, test ${i + 1}: the input must be text`);
     if (input.length > MAX_TEST_INPUT) {
@@ -54,7 +96,15 @@ export function validateJavaTests(q, label) {
     }
     return input.replace(/\r\n?/g, '\n');
   });
-  return { match, tests: inputs };
+  let starter = null;
+  if (q.starter !== undefined && q.starter !== null) {
+    if (typeof q.starter !== 'string') throw new ValidationError(`${label}: the starter code must be text`);
+    if (q.starter.length > MAX_STARTER_CODE) {
+      throw new ValidationError(`${label}: the starter code must be at most ${MAX_STARTER_CODE} characters`);
+    }
+    starter = q.starter.trim() === '' ? null : q.starter.replace(/\r\n?/g, '\n');
+  }
+  return { match, tests: inputs, starter };
 }
 
 function firstCompileError(errors) {

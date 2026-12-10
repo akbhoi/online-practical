@@ -110,7 +110,8 @@ async function migrateSessions(pool, database, logger) {
 // Worksheet questions where students change tables (DDL and DML): a kind
 // column (existing questions are SELECT questions) and an optional starting
 // database (NULL: students start from an empty database). Then Java
-// questions: a third kind, with test inputs and how outputs are compared.
+// questions: a third kind, with test inputs, how outputs are compared and
+// starter code.
 async function migrateQuestions(pool, database, logger) {
   const table = `${mysql.escapeId(database)}.worksheet_questions`;
   if (!(await columnInfo(pool, database, 'worksheet_questions', 'kind'))) {
@@ -142,6 +143,12 @@ async function migrateQuestions(pool, database, logger) {
     await pool.query(
       `ALTER TABLE ${table} ADD COLUMN test_inputs JSON NULL
          COMMENT 'java: the inputs the program is run on' AFTER output_match`,
+    );
+  }
+  if (!(await columnInfo(pool, database, 'worksheet_questions', 'starter_code'))) {
+    await pool.query(
+      `ALTER TABLE ${table} ADD COLUMN starter_code TEXT NULL
+         COMMENT 'java: what the student Java box starts with' AFTER test_inputs`,
     );
   }
   const practicalDb = await columnInfo(pool, database, 'worksheet_questions', 'practical_db');

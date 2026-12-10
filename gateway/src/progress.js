@@ -163,6 +163,7 @@ export function validateWorksheet(input) {
       orderMatters: kind === 'select' && q.orderMatters === true,
       match: null,
       tests: null,
+      starter: null,
     };
   });
   const javaCount = questions.filter((q) => q.kind === 'java').length;
@@ -323,7 +324,7 @@ export class ProgressStore {
   async questions(worksheetId) {
     const [rows] = await this.pool.query(
       `SELECT question_id, position, kind, prompt, practical_db, reference_sql, order_matters, reference_summary,
-              output_match, test_inputs
+              output_match, test_inputs, starter_code
          FROM ${this.t.questions} WHERE worksheet_id = ? ORDER BY position`,
       [worksheetId],
     );
@@ -337,6 +338,7 @@ export class ProgressStore {
       orderMatters: Boolean(r.order_matters),
       match: r.output_match,
       tests: parseJson(r.test_inputs),
+      starter: r.starter_code,
       summary: parseJson(r.reference_summary),
     }));
   }
@@ -503,21 +505,21 @@ export class ProgressStore {
         const q = worksheet.questions[i];
         const values = [
           q.position, q.kind, q.prompt, q.database, q.referenceSql, q.orderMatters, JSON.stringify(summaries[i]),
-          q.match, q.tests === null ? null : JSON.stringify(q.tests),
+          q.match, q.tests === null ? null : JSON.stringify(q.tests), q.starter,
         ];
         if (q.id === null) {
           await connection.query(
             `INSERT INTO ${this.t.questions}
                (worksheet_id, position, kind, prompt, practical_db, reference_sql, order_matters, reference_summary,
-                output_match, test_inputs)
-               VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON), ?, CAST(? AS JSON))`,
+                output_match, test_inputs, starter_code)
+               VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON), ?, CAST(? AS JSON), ?)`,
             [id, ...values],
           );
         } else {
           await connection.query(
             `UPDATE ${this.t.questions} SET position = ?, kind = ?, prompt = ?, practical_db = ?, reference_sql = ?,
-               order_matters = ?, reference_summary = CAST(? AS JSON), output_match = ?, test_inputs = CAST(? AS JSON)
-               WHERE question_id = ?`,
+               order_matters = ?, reference_summary = CAST(? AS JSON), output_match = ?, test_inputs = CAST(? AS JSON),
+               starter_code = ? WHERE question_id = ?`,
             [...values, q.id],
           );
         }
@@ -1014,6 +1016,8 @@ export class ProgressStore {
           // The inputs are shown to students; the expected outputs are not.
           entry.testInputs = q.tests;
           entry.match = q.match;
+          // What the Java box starts with for this question, or null.
+          entry.starter = q.starter;
           // The history keeps the first 2000 characters of a program; a cut
           // program would not compile, so it is not offered back.
           if (entry.lastRun !== null && entry.lastRun.length >= LOG_SQL_LENGTH) entry.lastRun = null;

@@ -7,6 +7,8 @@
 import {
   ACCEPTED_EXTENSIONS,
   checkRows,
+  javaTemplateCsv,
+  javaTemplateXlsx,
   MAX_QUESTIONS,
   QuestionFileError,
   readQuestionFile,
@@ -132,20 +134,28 @@ export function createQuestionImport({ practicalNames, questionCount, onImport }
     const scroll = el('div', 'table-scroll');
     const table = el('table', 'grid import-preview');
     const head = el('tr');
-    for (const name of [loaded.lineLabel, 'Question', 'Type', 'Database', 'Order matters', 'Check']) head.append(el('th', '', name));
+    const java = questions.some((q) => q.kind === 'java');
+    const columns = java
+      ? [loaded.lineLabel, 'Question', 'Type', 'Test inputs', 'Output must match', 'Check']
+      : [loaded.lineLabel, 'Question', 'Type', 'Database', 'Order matters', 'Check'];
+    for (const name of columns) head.append(el('th', '', name));
     const thead = el('thead');
     thead.append(head);
     table.append(thead);
     const body = el('tbody');
     for (const q of questions) {
       const tr = el('tr', q.errors.length ? 'import-bad' : '');
-      tr.append(
-        el('td', 'num', String(q.line)),
-        el('td', 'import-prompt', q.prompt || '—'),
-        el('td', '', q.kind === 'change' ? 'change tables' : 'select'),
-        el('td', 'mono', q.database === null ? '(empty)' : q.database || '—'),
-        el('td', '', q.kind === 'change' ? '—' : q.orderMatters ? 'yes' : 'no'),
-      );
+      tr.append(el('td', 'num', String(q.line)), el('td', 'import-prompt', q.prompt || '—'));
+      if (q.kind === 'java') {
+        const inputs = q.tests.map((t) => (t.trim() === '' ? '(none)' : t.replace(/\n/g, ' ⏎ '))).join(' | ');
+        tr.append(el('td', '', 'Java program'), el('td', 'mono', inputs), el('td', '', q.match === 'last-line' ? 'last line' : 'exact'));
+      } else {
+        tr.append(
+          el('td', '', q.kind === 'change' ? 'change tables' : 'select'),
+          el('td', 'mono', q.database === null ? '(empty)' : q.database || '—'),
+          el('td', '', q.kind === 'change' ? '—' : q.orderMatters ? 'yes' : 'no'),
+        );
+      }
       const check = el('td', 'import-check');
       if (q.errors.length) {
         check.append(el('span', 'mark-wrong', '✗ '), document.createTextNode(q.errors.join('; ')));
@@ -182,19 +192,20 @@ export function createQuestionImport({ practicalNames, questionCount, onImport }
           database: q.database,
           referenceSql: q.referenceSql,
           orderMatters: q.orderMatters,
+          ...(q.kind === 'java' ? { tests: q.tests, match: q.match, starter: q.starter } : {}),
         })),
         loaded.title,
       );
       const count = ready.length;
       reset();
-      setStatus(`Added ${plural(count, 'question')}. Press Save worksheet to check the answer queries and save.`, 'good');
+      setStatus(`Added ${plural(count, 'question')}. Press Save worksheet to run the answers and save.`, 'good');
     });
     const cancel = el('button', '', 'Cancel import');
     cancel.type = 'button';
     cancel.addEventListener('click', reset);
     actions.append(add, cancel);
     box.append(actions);
-    box.append(el('p', 'muted small', 'Hover over a row to see its answer query. Every answer query is run when you save the worksheet.'));
+    box.append(el('p', 'muted small', 'Hover over a row to see its answer. Every answer is run when you save the worksheet.'));
   }
 
   async function load(file) {
@@ -236,6 +247,18 @@ export function createQuestionImport({ practicalNames, questionCount, onImport }
   $('ws-template-csv').addEventListener('click', () => {
     // A byte order mark makes Excel read the file as UTF-8.
     download('questions-template.csv', ['﻿', templateCsv(practicalNames())], 'text/csv;charset=utf-8');
+  });
+  $('ws-java-template-xlsx').addEventListener('click', async () => {
+    try {
+      const bytes = await javaTemplateXlsx();
+      download('java-questions-template.xlsx', [bytes], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    } catch (error) {
+      console.error('Could not make the Java Excel template', error);
+      setStatus(`Could not make the Excel template: ${error.message}`, 'bad');
+    }
+  });
+  $('ws-java-template-csv').addEventListener('click', () => {
+    download('java-questions-template.csv', ['﻿', javaTemplateCsv()], 'text/csv;charset=utf-8');
   });
 
   return {

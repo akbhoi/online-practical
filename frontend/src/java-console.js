@@ -45,7 +45,10 @@ const worksheet = createWorksheet({
   submitButton: document.getElementById('submit'),
   output,
   getSql: () => editor?.getText() ?? '',
+  // A question's own starter code, or the plain one.
   setSql: (text) => editor?.setText(text === '' ? STARTER : text),
+  starterFor: (question) => question.starter ?? STARTER,
+  isBlank: (text) => text.trim() === '' || text === STARTER,
   focusEditor: () => editor?.focus(),
   onQuestionDatabase: () => {},
   onWorkspaceReset: () => {},

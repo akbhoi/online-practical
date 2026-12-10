@@ -12,7 +12,7 @@ import { loadConfig as loadRunnerConfig } from '../../java-runner/src/config.js'
 import { startServer as startRunner } from '../../java-runner/src/server.js';
 import { createGateway } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
-import { lastLine, normalizeOutput, outputsMatch } from '../src/java-check.js';
+import { lastLine, linesMatch, normalizeOutput, outputsMatch } from '../src/java-check.js';
 import { migrateAdminDatabase } from '../src/migrations.js';
 import { sign } from '../src/signing.js';
 
@@ -149,6 +149,22 @@ describe('output matching', () => {
     assert.ok(outputsMatch('Enter n: \nFactorial = 120\n', 'n?\n  Factorial = 120\n', 'last-line'));
     assert.ok(!outputsMatch('Factorial = 120\n', 'Factorial = 121\n', 'last-line'));
   });
+  it('leaves out prompts at the start of the last line in last-line mode', () => {
+    assert.ok(outputsMatch('Enter n: Factorial = 120\n', 'Factorial = 120\n', 'last-line'));
+    assert.ok(outputsMatch('Enter n: Factorial = 120\n', 'Type a number? Factorial = 120\n', 'last-line'));
+    assert.ok(!outputsMatch('Enter n: Factorial = 120\n', 'Enter n: Factorial = 24\n', 'last-line'));
+    assert.ok(!outputsMatch('Enter n: Factorial = 120\n', 'Factorial = 120\n', 'exact'));
+  });
+  it('lets numbers differ by up to 0.01', () => {
+    assert.ok(linesMatch('Average = 12.5', 'Average = 12.50'));
+    assert.ok(linesMatch('Percent = 33.333333333333336', 'Percent = 33.33'));
+    assert.ok(linesMatch('Big = 1.0E7', 'Big = 10000000'));
+    assert.ok(linesMatch('-2.5 and 3', '-2.50 and 3.0'));
+    assert.ok(!linesMatch('Average = 12.5', 'Average = 12.52'));
+    assert.ok(!linesMatch('Sum = 5', 'Total = 5'));
+    assert.ok(!linesMatch('1 2 3', '1 2'));
+    assert.ok(outputsMatch('Area = 78.53981633974483\n', 'Area = 78.54\n', 'exact'));
+  });
 });
 
 describe('Java worksheets', () => {
@@ -158,7 +174,7 @@ describe('Java worksheets', () => {
   it('refuses a worksheet that mixes Java and SQL questions', async () => {
     const result = await call('/v1/teacher/worksheet/save', {
       worksheet: javaWorksheet([
-        { kind: 'java', prompt: 'Even or odd', referenceSql: EVEN_ODD, tests: ['4'] },
+        { kind: 'java', prompt: 'Even or odd', referenceSql: EVEN_ODD, tests: ['4', '5', '6', '7'] },
         { kind: 'change', prompt: 'Make a table', referenceSql: 'CREATE TABLE T (A INT);' },
       ]),
     });
@@ -166,11 +182,19 @@ describe('Java worksheets', () => {
     assert.match(result.body.error, /either Java questions or SQL questions/);
   });
 
+  it('needs exactly four test inputs', async () => {
+    const result = await call('/v1/teacher/worksheet/save', {
+      worksheet: javaWorksheet([{ kind: 'java', prompt: 'Even or odd', referenceSql: EVEN_ODD, tests: ['4', '5', '6'] }]),
+    });
+    assert.equal(result.status, 400);
+    assert.match(result.body.error, /Question 1: give exactly 4 test inputs/);
+  });
+
   it('names the question and test when the teacher program fails', async () => {
     const result = await call('/v1/teacher/worksheet/save', {
       worksheet: javaWorksheet([
-        { kind: 'java', prompt: 'Even or odd', referenceSql: EVEN_ODD, tests: ['4', 'four'] },
-        { kind: 'java', prompt: 'Broken', referenceSql: 'class X { void f( }', tests: [''] },
+        { kind: 'java', prompt: 'Even or odd', referenceSql: EVEN_ODD, tests: ['4', 'four', '6', '7'] },
+        { kind: 'java', prompt: 'Broken', referenceSql: 'class X { void f( }', tests: ['', '', '', ''] },
       ]),
     });
     assert.equal(result.status, 400, JSON.stringify(result.body));
@@ -182,15 +206,26 @@ describe('Java worksheets', () => {
   it('saves the expected outputs of the teacher program', async () => {
     worksheet = await ok('/v1/teacher/worksheet/save', {
       worksheet: javaWorksheet([
-        { kind: 'java', prompt: 'Print the factorial of n.', referenceSql: FACTORIAL, tests: ['5', '10\r\n'], match: 'last-line' },
-        { kind: 'java', prompt: 'Print Even or Odd.', referenceSql: EVEN_ODD, tests: ['4', '7'] },
+        {
+          kind: 'java',
+          prompt: 'Print the factorial of n.',
+          referenceSql: FACTORIAL,
+          tests: ['5', '10\r\n', '1', '3'],
+          match: 'last-line',
+          starter: 'import java.util.Scanner;\r\n\r\nclass Factorial {\r\n}\r\n',
+        },
+        { kind: 'java', prompt: 'Print Even or Odd.', referenceSql: EVEN_ODD, tests: ['4', '7', '0', '-3'], starter: '  ' },
       ]),
     });
     assert.deepEqual(
-      worksheet.questions.map((q) => [q.kind, q.match, q.tests, q.expectedOutputs, q.database]),
+      worksheet.questions.map((q) => [q.kind, q.match, q.tests, q.expectedOutputs, q.database, q.starter]),
       [
-        ['java', 'last-line', ['5', '10\n'], ['Enter n: \nFactorial = 120\n', 'Enter n: \nFactorial = 3628800\n'], null],
-        ['java', 'exact', ['4', '7'], ['Even\n', 'Odd\n'], null],
+        [
+          'java', 'last-line', ['5', '10\n', '1', '3'],
+          ['Enter n: \nFactorial = 120\n', 'Enter n: \nFactorial = 3628800\n', 'Enter n: \nFactorial = 1\n', 'Enter n: \nFactorial = 6\n'],
+          null, 'import java.util.Scanner;\n\nclass Factorial {\n}\n',
+        ],
+        ['java', 'exact', ['4', '7', '0', '-3'], ['Even\n', 'Odd\n', 'Even\n', 'Odd\n'], null, null],
       ],
     );
     const { worksheets } = await ok('/v1/teacher/worksheets', {});
@@ -204,9 +239,11 @@ describe('Java worksheets', () => {
     assert.equal(body.practical.language, 'java');
     assert.deepEqual(
       body.questions.map((q) => [q.number, q.kind, q.locked, q.tests ?? null, q.match ?? null, q.database]),
-      [[1, 'java', false, 2, 'last-line', null], [2, 'java', true, null, null, null]],
+      [[1, 'java', false, 4, 'last-line', null], [2, 'java', true, null, null, null]],
     );
-    assert.deepEqual(body.questions[0].testInputs, ['5', '10\n']);
+    assert.deepEqual(body.questions[0].testInputs, ['5', '10\n', '1', '3']);
+    assert.equal(body.questions[0].starter, 'import java.util.Scanner;\n\nclass Factorial {\n}\n');
+    assert.equal(body.questions[1].starter, undefined);
     assert.equal(body.questions[1].testInputs, undefined);
     // Free runs with the student's own input stay open in a Java practical.
     const free = await student('java/run', { source: EVEN_ODD, input: '3' });
@@ -219,14 +256,14 @@ describe('Java worksheets', () => {
     const wrong = await student('check', { questionId: q1, sql: FACTORIAL_STUDENT.replace('f *= n--', 'f += n--') });
     assert.equal(wrong.status, 200, JSON.stringify(wrong.body));
     assert.deepEqual(wrong.body.verdict, { status: 'wrong', reason: 'Test 1: the last line of your output does not match' });
-    assert.deepEqual(wrong.body.tests.map((t) => t.passed), [false, false]);
+    assert.deepEqual(wrong.body.tests.map((t) => t.passed), [false, false, true, true]);
     assert.equal(wrong.body.tests[0].input, '5');
     assert.equal(wrong.body.tests[0].stdout, 'Type a number\nFactorial = 15  \n');
     assert.equal(JSON.stringify(wrong.body).includes('120'), false, 'the expected output is not sent');
 
     const right = await student('check', { questionId: q1, sql: FACTORIAL_STUDENT });
     assert.deepEqual(right.body.verdict, { status: 'correct', reason: null });
-    assert.deepEqual(right.body.tests.map((t) => t.passed), [true, true]);
+    assert.deepEqual(right.body.tests.map((t) => t.passed), [true, true, true, true]);
     const [[row]] = await pool.query(`SELECT COUNT(*) AS n FROM ${ADMIN_DB}.worksheet_answers`);
     assert.equal(Number(row.n), 0);
   });
@@ -243,7 +280,7 @@ describe('Java worksheets', () => {
       sql: 'class A { public static void main(String[] a) { System.out.println(1 / 0); } }',
     });
     assert.deepEqual(crash.body.verdict, { status: 'error', reason: 'Test 1: Exception in thread "main" java.lang.ArithmeticException: / by zero' });
-    assert.deepEqual(crash.body.tests.map((t) => [t.outcome, t.passed]), [['error', false], ['skipped', null]]);
+    assert.deepEqual(crash.body.tests.map((t) => [t.outcome, t.passed]), [['error', false], ['skipped', null], ['skipped', null], ['skipped', null]]);
   });
 
   it('saves a correct program, opens the next question and offers the program back', async () => {
@@ -258,7 +295,7 @@ describe('Java worksheets', () => {
 
     const exact = await student('submit', { questionId: q2, sql: EVEN_ODD.replace('"Odd"', '"odd"') });
     assert.deepEqual(exact.body.verdict, { status: 'wrong', reason: 'Test 2: your output does not match' });
-    assert.deepEqual(exact.body.tests.map((t) => t.passed), [true, false]);
+    assert.deepEqual(exact.body.tests.map((t) => t.passed), [true, false, true, false]);
   });
 
   it('shows Java answers and runs to the teacher', async () => {
@@ -285,19 +322,20 @@ describe('Java worksheets', () => {
   it('migrates a question table made before Java questions', async () => {
     const table = `${mysql.escapeId(ADMIN_DB)}.worksheet_questions`;
     await cleanAdminTables();
-    await pool.query(`ALTER TABLE ${table} DROP COLUMN test_inputs, DROP COLUMN output_match`);
+    await pool.query(`ALTER TABLE ${table} DROP COLUMN starter_code, DROP COLUMN test_inputs, DROP COLUMN output_match`);
     await pool.query(`ALTER TABLE ${table} MODIFY kind ENUM('select', 'change') NOT NULL DEFAULT 'select'`);
     await migrateAdminDatabase(pool, ADMIN_DB, { logger: { log() {} } });
     await migrateAdminDatabase(pool, ADMIN_DB, { logger: { log() {} } });
     const [columns] = await pool.query(
       `SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'worksheet_questions' AND COLUMN_NAME IN ('kind', 'output_match', 'test_inputs')
+        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'worksheet_questions' AND COLUMN_NAME IN ('kind', 'output_match', 'starter_code', 'test_inputs')
         ORDER BY COLUMN_NAME`,
       [ADMIN_DB],
     );
     assert.deepEqual(columns.map((c) => [c.name, c.type]), [
       ['kind', "enum('select','change','java')"],
       ['output_match', "enum('exact','last-line')"],
+      ['starter_code', 'text'],
       ['test_inputs', 'json'],
     ]);
   });

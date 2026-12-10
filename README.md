@@ -144,12 +144,16 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
 
   ![Java mode](docs/screenshots/java-console.png)
 * **Java worksheets.** A worksheet question can be *Students write a Java
-  program*. The teacher writes a program that answers it, up to 10 test
-  inputs, and whether students must print **exactly the same output** or only
-  **the same last line** (so prompts such as `Enter n:` do not count). Saving
-  runs the teacher's program on every input and shows what it printed; that is
-  what students must match. Spaces at the end of a line and blank lines at the
-  end never count. A worksheet is all Java or all SQL. During a Java practical
+  program*. The teacher writes a program that answers it, exactly 4 test
+  inputs, optional starter code (what the student's Java box starts with),
+  and whether students must print **exactly the same output** or only **the
+  same last line** (prompts such as `Enter n:` at the start of it do not
+  count). Saving runs the teacher's program on every input and shows what it
+  printed; that is what students must match. Spaces at the end of a line and
+  blank lines at the end never count, and numbers may differ by up to 0.01
+  (12.5 matches 12.50). Java questions can be imported from Excel, CSV or JSON
+  like SQL ones, with the Java template (columns `question`, `type`,
+  `answer_program`, `starter_code`, `match`, `test1` to `test4`). A worksheet is all Java or all SQL. During a Java practical
   students are taken to the Java page, where the question and its test inputs
   (read-only) sit above the Java box. The Input box is hidden: **Run tests**
   (or Ctrl+Enter) runs the program on every test input and marks each one ✓
