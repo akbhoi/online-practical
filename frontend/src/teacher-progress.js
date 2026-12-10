@@ -536,9 +536,25 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     },
   });
 
-  function blankQuestion() {
+  function blankQuestion(kind = 'select') {
+    if (kind === 'java') {
+      return {
+        id: null, kind, prompt: '', database: null, referenceSql: '', orderMatters: false,
+        match: 'exact', tests: Array(JAVA_TESTS).fill(''), starter: null,
+      };
+    }
     const names = practicalNames();
-    return { id: null, kind: 'select', prompt: '', database: names[0] ?? '', referenceSql: '', orderMatters: false };
+    return { id: null, kind, prompt: '', database: names[0] ?? '', referenceSql: '', orderMatters: false };
+  }
+
+  // Adds an empty question of this kind. The untouched question a new
+  // worksheet starts with is replaced, so a Java worksheet does not begin
+  // with an empty SQL question.
+  function addQuestion(kind) {
+    editing.questions = editing.questions.filter((q) => !isBlank(q) || q.kind === kind);
+    editing.questions.push(blankQuestion(kind));
+    renderEditor();
+    $(`ws-prompt-${editing.questions.length - 1}`)?.focus();
   }
 
   function renderEditor() {
@@ -915,10 +931,8 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
   $('worksheet-title').addEventListener('input', () => {
     if (editing !== null) editing.title = $('worksheet-title').value;
   });
-  $('worksheet-add-question').addEventListener('click', () => {
-    editing.questions.push(blankQuestion());
-    renderEditor();
-  });
+  $('worksheet-add-question').addEventListener('click', () => addQuestion('select'));
+  $('worksheet-add-java').addEventListener('click', () => addQuestion('java'));
   $('worksheet-save').addEventListener('click', saveWorksheet);
   $('worksheet-cancel').addEventListener('click', () => {
     editing = null;
