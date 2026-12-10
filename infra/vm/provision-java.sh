@@ -52,6 +52,8 @@ if ! grep -q '^JAVA_RUNNER_SOCKET=' "${ENV_FILE}"; then
   printf '# Java runner socket (java-runner/); remove to turn Java off.\nJAVA_RUNNER_SOCKET=%s\n' "${SOCKET}" >> "${ENV_FILE}"
 fi
 
+install_lf "${REPO_DIR}/infra/vm/java-runner.tmpfiles" /etc/tmpfiles.d/java-runner.conf 0644
+systemd-tmpfiles --create /etc/tmpfiles.d/java-runner.conf
 install_lf "${REPO_DIR}/infra/vm/java-runner.service" /etc/systemd/system/java-runner.service 0644
 systemctl daemon-reload
 systemctl enable java-runner

@@ -15,12 +15,12 @@ Environment=JAVA_RUNNER_SOCKET_MODE=0666
 Environment=JAVA_RUNNER_WORK_DIR=/var/lib/java-runner/work
 # Optional overrides of the limits in java-runner/README.md.
 EnvironmentFile=-/etc/mysql-console/java-runner.env
-RuntimeDirectory=java-runner
-RuntimeDirectoryMode=0750
 StateDirectory=java-runner/work
 StateDirectoryMode=0700
-# + runs as root: the gateway's group may open the socket folder.
-ExecStartPre=+/usr/bin/chgrp mysqlconsole /run/java-runner
+# /run/java-runner comes from /etc/tmpfiles.d/java-runner.conf, group
+# mysqlconsole. Not RuntimeDirectory=: systemd gives that folder the
+# service's own group on every start, which shuts the gateway out.
+ReadWritePaths=/run/java-runner
 ExecStart=/usr/bin/node src/server.js
 Restart=on-failure
 RestartSec=3
