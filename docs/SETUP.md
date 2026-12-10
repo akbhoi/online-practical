@@ -37,7 +37,7 @@ Copy the code to the VM (the script prints these commands too):
 
 ```sh
 $ gcloud compute ssh --tunnel-through-iap --zone asia-south1-a mysql-console --command 'mkdir -p ~/mysql-online'
-$ gcloud compute scp --tunnel-through-iap --zone asia-south1-a --recurse ./gateway ./infra mysql-console:~/mysql-online/
+$ gcloud compute scp --tunnel-through-iap --zone asia-south1-a --recurse ./gateway ./java-runner ./infra mysql-console:~/mysql-online/
 ```
 
 ## 2. Create the Cloudflare Tunnel
@@ -315,7 +315,7 @@ use `~` in the destination (Windows tools do not expand it); a path without
 it is relative to your home folder on the VM:
 
 ```powershell
-gcloud compute scp --tunnel-through-iap --zone asia-south1-a --recurse ./gateway ./infra mysql-console:mysql-online/
+gcloud compute scp --tunnel-through-iap --zone asia-south1-a --recurse ./gateway ./java-runner ./infra mysql-console:mysql-online/
 gcloud compute ssh --tunnel-through-iap --zone asia-south1-a mysql-console --command "sudo bash mysql-online/infra/vm/provision.sh"
 ```
 
@@ -437,6 +437,63 @@ page usable from home. This rule is all-or-nothing and has to be edited in the
 dashboard whenever the IP changes, which is why the switch on the teacher page
 is the main control; use the WAF rule only if you want both.
 
+## Java practice
+
+`provision.sh` also installs the **Java runner** (`java-runner/`), which
+compiles and runs students' Java programs for the Java page. It installs JDK
+21 and bubblewrap, creates a `javarunner` user, runs the runner as the
+`java-runner` service, and sets `JAVA_RUNNER_SOCKET` in the gateway's
+configuration. Before it finishes, it compiles and runs a test program
+through the runner as the gateway's user. If that fails, the script stops
+and shows the runner's log.
+
+**Adding Java to a VM that is already set up.** Copy the code with
+`java-runner/` included and run `provision.sh` again. Student data and
+secrets are kept:
+
+```powershell
+gcloud compute scp --tunnel-through-iap --zone asia-south1-a --recurse ./gateway ./java-runner ./infra mysql-console:mysql-online/
+gcloud compute ssh --tunnel-through-iap --zone asia-south1-a mysql-console --command "sudo bash mysql-online/infra/vm/provision.sh"
+```
+
+Look for these two lines near the end of its output:
+
+```
+bubblewrap sandbox works.
+Java runner works: compiled and ran a test program.
+```
+
+**Ubuntu 24.04 and AppArmor.** Ubuntu 24.04 stops ordinary programs from
+creating the user namespaces that bubblewrap's sandboxes are made of, unless
+an AppArmor profile allows it. When that restriction is on, the script
+installs `/etc/apparmor.d/mysql-console-bwrap`, which allows it for
+`/usr/bin/bwrap` only. Every other program on the VM stays restricted.
+If the script says `bubblewrap cannot make a sandbox`, check
+`sudo dmesg | grep -i apparmor` for a denial that names `bwrap`.
+
+**Load test.** With the VM on, check how long a class waits when everyone
+presses Run at the same moment:
+
+```sh
+vm$ sudo -u mysqlconsole node /opt/mysql-console/java-runner/scripts/load-test.mjs 40
+```
+
+On 2 CPU cores, 40 students all got the right answer, with the slowest
+waiting about 3 seconds. That was measured on a cloud machine, not an
+e2-small. If the slowest wait on your VM is much longer than about 10
+seconds, move to `e2-medium` (stop the VM, then **Edit → Machine type**
+in the GCP console). The runner uses about 300 MB of memory at its peak
+and is capped at 700 MB.
+
+**Limits and logs.** Each program gets 5 s of CPU, 10 s of wall time, a
+64 MB heap and 64 KB of output. While a practical is running, Java runs are
+refused, so students stay on the practical. The limits can be changed in
+`/etc/mysql-console/java-runner.env` (the variables are listed in
+`java-runner/README.md`), followed by `sudo systemctl restart java-runner`.
+Logs: `vm$ journalctl -u java-runner -f`. To turn Java off, remove
+`JAVA_RUNNER_SOCKET` from `/etc/mysql-console/gateway.env` and restart the
+gateway.
+
 ## Costs
 
 Prices change; check the [GCP pricing calculator](https://cloud.google.com/products/calculator)
@@ -464,9 +521,10 @@ external IPv4 address, so that charge stops too.
 ## Operations
 
 **Logs.** `vm$ journalctl -u mysql-console-gateway -f` for the gateway,
+`journalctl -u java-runner -f` for the Java runner,
 `npx wrangler tail` for the Worker.
 
-**Updating the gateway.** Copy the new `gateway/` and `infra/` folders to the
+**Updating the gateway.** Copy the new `gateway/`, `java-runner/` and `infra/` folders to the
 VM as in step 1 and run `provision.sh` again. It keeps secrets and student
 data, updates the `console_gateway` MySQL privileges and replaces the code.
 Always use `provision.sh` rather than copying code by hand: the gateway refuses

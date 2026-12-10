@@ -31,9 +31,10 @@ log() { printf '\n==> %s\n' "$*"; }
 
 for required in "${REPO_DIR}/gateway/package.json" "${REPO_DIR}/infra/vm/mysql-console.cnf" \
   "${REPO_DIR}/infra/vm/idle-stop.sh" "${REPO_DIR}/infra/vm/mysql-console-idle-stop.service" \
-  "${REPO_DIR}/infra/vm/mysql-console-idle-stop.timer"; do
+  "${REPO_DIR}/infra/vm/mysql-console-idle-stop.timer" "${REPO_DIR}/infra/vm/provision-java.sh" \
+  "${REPO_DIR}/java-runner/package.json"; do
   if [[ ! -f "${required}" ]]; then
-    echo "Missing ${required}. Copy both gateway/ and infra/ to the VM first." >&2
+    echo "Missing ${required}. Copy gateway/, java-runner/ and infra/ to the VM first." >&2
     exit 1
   fi
 done
@@ -41,7 +42,8 @@ done
 log "Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q ca-certificates curl gnupg openssl mysql-server unattended-upgrades
+apt-get install -y -q ca-certificates curl gnupg openssl mysql-server unattended-upgrades \
+  openjdk-21-jdk-headless bubblewrap
 
 if ! swapon --show | grep -q '/swapfile'; then
   log "Adding a 1 GB swap file (the e2-small has only 2 GB of RAM)"
@@ -158,6 +160,9 @@ chmod 0640 "${ENV_FILE}"
 
 gateway_password="$(awk -F= '/^MYSQL_ADMIN_PASSWORD=/ {print substr($0, index($0, "=") + 1); exit}' "${ENV_FILE}")"
 mysql -uroot --init-command="SET @gateway_password='${gateway_password}'" < "${REPO_DIR}/infra/vm/create-gateway-user.sql"
+
+export REPO_DIR APP_USER APP_DIR ENV_FILE
+bash "${REPO_DIR}/infra/vm/provision-java.sh"
 
 log "Installing the gateway"
 install -d -m 0755 "${APP_DIR}"

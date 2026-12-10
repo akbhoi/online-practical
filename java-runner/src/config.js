@@ -59,6 +59,13 @@ function readOnlyExtras(env) {
   });
 }
 
+function socketMode(env) {
+  const raw = env.JAVA_RUNNER_SOCKET_MODE?.trim();
+  if (!raw) return 0o660;
+  if (!/^0?[0-7]{3}$/.test(raw)) throw new Error(`JAVA_RUNNER_SOCKET_MODE must be an octal mode like 0660, got "${raw}"`);
+  return Number.parseInt(raw, 8);
+}
+
 export function loadConfig(env = process.env) {
   const javaHome = findJavaHome(env);
   if (!javaHome.startsWith('/usr/')) {
@@ -69,9 +76,9 @@ export function loadConfig(env = process.env) {
 
   return Object.freeze({
     socketPath: env.JAVA_RUNNER_SOCKET?.trim() || '/run/java-runner/runner.sock',
-    // Owner and group may connect. The socket's folder is group-owned by the
-    // gateway's user, so only the gateway can reach the runner.
-    socketMode: 0o660,
+    // Who may connect. The service sets 0666 and relies on the socket's
+    // folder, which only the runner's user and the gateway's group can open.
+    socketMode: socketMode(env),
     javaHome,
     bwrapPath: env.BWRAP_PATH?.trim() || '/usr/bin/bwrap',
     prlimitPath: env.PRLIMIT_PATH?.trim() || '/usr/bin/prlimit',
