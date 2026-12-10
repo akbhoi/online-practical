@@ -8,6 +8,7 @@ import {
   parseJsonQuestions,
   QuestionFileError,
   readQuestionFile,
+  javaTemplateCsv,
   templateCsv,
 } from '../src/question-file.js';
 
@@ -133,7 +134,7 @@ test('reads the question type, and "empty" as the starting database of a change 
   assert.deepEqual([change.kind, change.database, change.orderMatters, change.errors], ['change', 'prac_school', false, []]);
   assert.deepEqual([fromEmpty.kind, fromEmpty.database, fromEmpty.errors], ['change', null, []]);
   assert.deepEqual(selectEmpty.errors, ['a select question needs a practical database to run in']);
-  assert.deepEqual(odd.errors, ['type must be select or change, not "drop"']);
+  assert.deepEqual(odd.errors, ['type must be select, change or java, not "drop"']);
 });
 
 function fakeFile(name, content) {
@@ -153,4 +154,45 @@ test('readQuestionFile picks the reader by extension', async () => {
   await assert.rejects(readQuestionFile(fakeFile('old.xls', 'x')), /Save the file as "Excel Workbook/);
   await assert.rejects(readQuestionFile(fakeFile('a.pdf', 'x')), /Choose an .xlsx/);
   await assert.rejects(readQuestionFile(fakeFile('a.csv', '')), /empty/);
+});
+
+test('reads Java questions with four tests, match and starter code', () => {
+  const text = [
+    'question,type,answer_program,starter_code,match,test1,test2,test3,test4',
+    'Factorial,java,class F {},"class F {\r\n}",last line,5,"1\r\n2",,10',
+    'Even,Java,class E {},,,4,7,0,-3',
+    'Bad,java,,,sometimes,1,2,3,4',
+    'Mixed,select,SELECT 1,,,,,,',
+  ].join('\n');
+  const { questions, warnings } = checkRows(rows(text), opts);
+  assert.deepEqual(warnings, []);
+  const [fact, even, bad, mixed] = questions;
+  assert.deepEqual(fact, {
+    line: 2, kind: 'java', prompt: 'Factorial', database: null, usedDefault: false, referenceSql: 'class F {}',
+    orderMatters: false, errors: [], duplicateOf: undefined,
+    tests: ['5', '1\n2', '', '10'], match: 'last-line', starter: 'class F {\n}',
+  });
+  assert.deepEqual([even.match, even.starter, even.errors], ['exact', null, []]);
+  assert.deepEqual(bad.errors, ['the answer program is empty', 'match must be exact or last line, not "sometimes"']);
+  assert.deepEqual(mixed.errors, ['a worksheet has either Java or SQL questions; this file starts with Java ones']);
+});
+
+test('a Java question needs all four test columns', () => {
+  const { questions } = checkRows(rows('question,type,program,test1,test2\nQ,java,class A {},1,2'), opts);
+  assert.deepEqual(questions[0].errors, ['a Java question needs the columns test1 to test4 (missing: test3, test4)']);
+});
+
+test('reads Java questions from JSON with a list of tests', () => {
+  const list = parseJsonQuestions(JSON.stringify([{ question: 'A', type: 'java', program: 'class A {}', tests: ['1', '2', '3', '4'] }]));
+  const [q] = checkRows(list.rows, opts).questions;
+  assert.deepEqual([q.kind, q.tests, q.errors], ['java', ['1', '2', '3', '4'], []]);
+});
+
+test('the Java CSV template reads back cleanly', () => {
+  const { questions, warnings } = checkRows(rows(javaTemplateCsv().replace(/^\uFEFF/, '')), opts);
+  assert.deepEqual(warnings, []);
+  assert.equal(questions.length, 3);
+  assert.ok(questions.every((q) => q.kind === 'java' && q.errors.length === 0 && q.tests.length === 4), JSON.stringify(questions));
+  assert.equal(questions[0].match, 'last-line');
+  assert.match(questions[0].starter, /Read n/);
 });

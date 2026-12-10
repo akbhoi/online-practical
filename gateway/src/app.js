@@ -108,7 +108,8 @@ export async function createGateway(config, { logger = console } = {}) {
   const policy = new AccessPolicy(store);
   const answers = new AnswerRunner({ config, adminPool: pool });
   const sandboxes = new SandboxManager({ config, adminPool: pool, answers, logger });
-  const progress = new ProgressStore({ pool, config, answers, sandboxes, queries: runner, logger });
+  const java = createJavaClient({ socketPath: config.javaRunnerSocket, logger });
+  const progress = new ProgressStore({ pool, config, answers, sandboxes, queries: runner, java, logger });
   try {
     await progress.ensureSchema();
     await migrateAdminDatabase(pool, config.mysql.adminDatabase, { logger });
@@ -122,7 +123,6 @@ export async function createGateway(config, { logger = console } = {}) {
     throw error;
   }
   progress.startPurgeSchedule();
-  const java = createJavaClient({ socketPath: config.javaRunnerSocket, logger });
   const verifier = new SignatureVerifier(config.sharedSecret);
   const activity = createActivityRecorder({ file: config.activityFile, logger });
 
@@ -208,9 +208,10 @@ export async function createGateway(config, { logger = console } = {}) {
       const source = requireString(body, 'source');
       if (source.trim() === '') throw new ValidationError('Type a program first');
       const input = body.input === undefined ? '' : requireString(body, 'input');
-      // During a practical students work on its questions, not free Java.
+      // During an SQL practical students work on its questions, not free
+      // Java. In a Java practical they try their program on their own input.
       const practical = await progress.runningSessionFor(student.classId);
-      if (practical && !practical.paused) {
+      if (practical && !practical.paused && practical.language !== 'java') {
         throw new HttpError(409, 'A practical is running, so Java practice is closed until your teacher ends or pauses it.');
       }
       const response = await java.run(source, [input]);

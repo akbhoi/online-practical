@@ -91,12 +91,13 @@ export function createJavaClient({ socketPath, logger = console }) {
     configured: Boolean(socketPath),
 
     // Compiles source once and runs it on each input. Resolves with the
-    // runner's { compile, runs? }.
-    async run(source, inputs) {
+    // runner's { compile, runs? }. stopAfterFailure: the inputs after the
+    // first run that fails are skipped (outcome 'skipped').
+    async run(source, inputs, { stopAfterFailure = false } = {}) {
       if (!socketPath) throw new JavaRunnerError(424, UNAVAILABLE);
       let response;
       try {
-        response = await post(socketPath, '/run', { source, inputs });
+        response = await post(socketPath, '/run', { source, inputs, stopAfterFailure });
       } catch (error) {
         logger.error('Java runner request failed', error);
         throw new JavaRunnerError(424, UNAVAILABLE);
@@ -119,7 +120,11 @@ export function javaRunProblem(response) {
     const first = response.compile.errors.split('\n').find((line) => line.trim() !== '');
     return first ? `Compile error: ${first.trim()}` : 'Compile error';
   }
-  const run = response.runs[0];
+  return runProblem(response.runs[0]);
+}
+
+// Why one run of a compiled program did not end normally, or null.
+export function runProblem(run) {
   switch (run.outcome) {
     case 'ok':
       return null;
@@ -133,6 +138,8 @@ export function javaRunProblem(response) {
       return 'Stopped: StackOverflowError';
     case 'output-limit':
       return 'Stopped: printed too much';
+    case 'skipped':
+      return 'Not run';
     default: {
       const exception = run.stderr.split('\n').find((line) => /Exception|Error/.test(line));
       return exception ? exception.trim() : `Exited with code ${run.exitCode}`;

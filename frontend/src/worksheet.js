@@ -10,6 +10,10 @@
 // done in the student's own workspace database, a copy of the database the
 // question starts from. Every run there checks the tables, and Reset puts
 // the workspace back to how it was at the start of the question.
+//
+// A Java practical runs on the Java page with the same rail and card: the
+// student's program is checked on the question's test inputs. Each page
+// sends the student to the other one when the running practical is there.
 
 import { api, ApiError } from './api.js';
 import { renderFailure } from './render.js';
@@ -25,6 +29,7 @@ const VERDICTS = {
   wrong: { mark: '✗', label: 'Not right yet', className: 'verdict-wrong' },
   error: { mark: '✗', label: 'The query has an error', className: 'verdict-wrong' },
 };
+const JAVA_ERROR = 'The program has an error';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -34,10 +39,11 @@ function el(tag, className, text) {
 }
 
 // "✓ Correct" or "✗ Not right yet: 2 column(s) instead of 1".
-export function verdictLine(status, reason) {
+export function verdictLine(status, reason, { java = false } = {}) {
   const verdict = VERDICTS[status];
   if (!verdict) return null;
-  const line = el('p', `verdict ${verdict.className}`, `${verdict.mark} ${verdict.label}`);
+  const label = java && status === 'error' ? JAVA_ERROR : verdict.label;
+  const line = el('p', `verdict ${verdict.className}`, `${verdict.mark} ${label}`);
   if (status !== 'correct' && reason) line.textContent += `: ${reason}`;
   return line;
 }
@@ -53,6 +59,8 @@ export function looksLikeSelect(sql) {
 }
 
 export function createWorksheet({
+  // 'sql' or 'java': the page this worksheet is on.
+  page = 'sql',
   rail,
   card,
   submitButton,
@@ -66,6 +74,17 @@ export function createWorksheet({
   onPracticalChanged,
   // Called with true while a practical runs for the student (not paused).
   onPracticalRunning,
+  // Called with the practical's language when it runs (not paused) on the
+  // other page.
+  onOtherPage,
+  // Shows a failed request in the output: (text that was sent, message).
+  renderError = renderFailure,
+  // Called after the questions are drawn, e.g. when another one is chosen.
+  onRender,
+  // What the box starts with for a question nobody has typed in yet.
+  starterFor,
+  // Whether the box holds nothing the student typed.
+  isBlank = (text) => text.trim() === '',
 }) {
   let timer = null;
   let pollMs = POLL_FAST_MS;
@@ -159,19 +178,22 @@ export function createWorksheet({
     card.hidden = false;
     card.classList.toggle('done', question.status === 'correct');
     const change = question.kind === 'change';
+    const java = question.kind === 'java';
     const top = el('div', 'question-top');
     top.append(el('span', 'question-number', `Question ${question.number} of ${data.questions.length}`));
     if (change) top.append(el('span', 'badge badge-change', 'Change tables'));
-    const chip = el('button', 'db-chip', question.database);
-    chip.type = 'button';
-    chip.title = change
-      ? `Your own copy of ${question.startsFrom ?? 'an empty database'} for this question. Click to use it.`
-      : `This question runs in ${question.database}. Click to use it.`;
-    chip.addEventListener('click', () => {
-      onQuestionDatabase(question.database);
-      focusEditor();
-    });
-    top.append(chip);
+    if (!java) {
+      const chip = el('button', 'db-chip', question.database);
+      chip.type = 'button';
+      chip.title = change
+        ? `Your own copy of ${question.startsFrom ?? 'an empty database'} for this question. Click to use it.`
+        : `This question runs in ${question.database}. Click to use it.`;
+      chip.addEventListener('click', () => {
+        onQuestionDatabase(question.database);
+        focusEditor();
+      });
+      top.append(chip);
+    }
     if (question.status === 'correct') top.append(el('span', 'badge badge-done', '✓ Completed'));
     card.append(top);
     card.append(el('p', 'question-prompt', question.prompt));
@@ -187,7 +209,7 @@ export function createWorksheet({
 
     if (question.status === 'correct' && question.answer) {
       const answer = el('div', 'your-answer');
-      answer.append(el('span', 'your-answer-label', 'Your answer'), el('pre', 'sql', question.answer));
+      answer.append(el('span', 'your-answer-label', 'Your answer'), el('pre', java ? 'sql java-text' : 'sql', question.answer));
       card.append(answer);
       const next = data.questions.find((q) => q.number === question.number + 1 && !q.locked);
       if (next) {
@@ -213,11 +235,34 @@ export function createWorksheet({
       resetButton.type = 'button';
       resetButton.addEventListener('click', () => resetWorkspace(question, resetButton));
       card.append(resetButton);
+    } else if (java) {
+      card.append(javaTests(question));
+      const compared = question.match === 'last-line' ? 'the last line your program prints' : 'everything your program prints';
+      card.append(
+        el(
+          'p',
+          'question-help muted small',
+          `Write your program below and press Run tests: it runs on every input above and compares ${compared} with the right answer. When every test passes, press Submit to save it and go on.`,
+        ),
+      );
     } else {
       card.append(
         el('p', 'question-help muted small', 'Write your query below and press Run. When the result is right, press Submit to save it and go on.'),
       );
     }
+  }
+
+  // The inputs a Java question's program is run on, read-only.
+  function javaTests(question) {
+    const box = el('div', 'test-inputs');
+    const inputs = question.testInputs ?? [];
+    inputs.forEach((input, i) => {
+      const item = el('div', 'test-input');
+      item.append(el('span', 'test-input-label', `Test ${i + 1} input`));
+      item.append(el('pre', input.trim() === '' ? 'muted' : '', input.trim() === '' ? '(no input)' : input.replace(/\n+$/, '')));
+      box.append(item);
+    });
+    return box;
   }
 
   async function resetWorkspace(question, button) {
@@ -237,7 +282,7 @@ export function createWorksheet({
         onSessionEnded();
         return;
       }
-      output.prepend(renderFailure('', error.message));
+      output.prepend(renderError('', error.message));
       if (error instanceof ApiError && (error.status === 404 || error.status === 409)) await refresh({ force: true });
     } finally {
       button.disabled = false;
@@ -255,12 +300,14 @@ export function createWorksheet({
       selectedId = null;
       checked = null;
       updateSubmit();
+      onRender?.();
       return;
     }
     rail.hidden = false;
     renderRail();
     renderCard();
     updateSubmit();
+    onRender?.();
   }
 
   // Shows another question in the same SQL box: what was typed for the old
@@ -272,7 +319,7 @@ export function createWorksheet({
     selectedId = questionId;
     checked = null;
     const question = selected();
-    if (question && !keepText) setSql(drafts.get(question.id) ?? question.lastRun ?? '');
+    if (question && !keepText) setSql(drafts.get(question.id) ?? question.lastRun ?? starterFor?.(question) ?? '');
     if (question) onQuestionDatabase(question.database);
     render();
     focusEditor();
@@ -294,7 +341,13 @@ export function createWorksheet({
     const practicalChanged = nextShape !== lastShape;
     lastShape = nextShape;
     if (practicalChanged) onPracticalChanged?.();
-    onPracticalRunning?.(Boolean(next.practical && !next.practical.paused));
+    const runningNow = Boolean(next.practical && !next.practical.paused);
+    if (runningNow && (next.practical.language ?? 'sql') !== page && onOtherPage) {
+      stop();
+      onOtherPage(next.practical.language);
+      return;
+    }
+    onPracticalRunning?.(runningNow);
     data = next;
     const current = selected();
     if (current && !current.locked) {
@@ -309,7 +362,7 @@ export function createWorksheet({
     }
     // On the first load, keep whatever is already typed in the box; an empty
     // box gets the last query run for the question.
-    select(fallback.id, { keepText: selectedId === null && getSql().trim() !== '' });
+    select(fallback.id, { keepText: selectedId === null && !isBlank(getSql()) });
   }
 
   async function refresh({ force = false } = {}) {
@@ -362,7 +415,7 @@ export function createWorksheet({
         block.append(el('p', 'verdict verdict-correct', `✓ Question ${question.number} submitted`));
       } else {
         // The data changed between Run and Submit, or the teacher re-checked.
-        const line = verdictLine(status, result.verdict?.reason);
+        const line = verdictLine(status, result.verdict?.reason, { java: page === 'java' });
         if (line) block.append(line);
       }
       output.prepend(block);
@@ -378,7 +431,7 @@ export function createWorksheet({
         onSessionEnded();
         return;
       }
-      output.prepend(renderFailure(sql, error.message));
+      output.prepend(renderError(sql, error.message));
       // The practical may have ended or the worksheet changed.
       if (error instanceof ApiError && (error.status === 404 || error.status === 409)) await refresh({ force: true });
     } finally {
@@ -441,6 +494,8 @@ export function createWorksheet({
     poll: () => refresh(),
     setLive,
     activeQuestion,
+    // The running practical as last loaded, or null.
+    practical: () => data.practical,
     runChecked,
     textChanged,
   };

@@ -53,7 +53,12 @@ export function renderJavaRun(result, input) {
     block.append(el('pre', 'error-text java-text', result.compile.errors.trimEnd()));
     return block;
   }
-  const { run } = result;
+  appendRun(block, result.run);
+  return block;
+}
+
+// What one run printed, then how it ended.
+function appendRun(block, run) {
   if (run.stdout === '' && run.stderr === '') {
     block.append(el('p', 'note', 'The program printed nothing.'));
   } else {
@@ -67,6 +72,40 @@ export function renderJavaRun(result, input) {
   }
   const end = endLine(run);
   block.append(el('p', end.ok ? 'java-end success' : 'java-end bad', end.text));
+}
+
+function shortInput(input) {
+  if (input.trim() === '') return '(no input)';
+  const shown = input.length > 200 ? `${input.slice(0, 200)}…` : input;
+  return shown.replace(/\n+$/, '').replace(/\n/g, ' ⏎ ');
+}
+
+// result: the gateway's answer to checking a program for a question:
+// { compile, tests: [{ number, input, stdout, stderr, outcome, passed }] }.
+// verdict: the line saying whether it is right, made by the caller.
+export function renderJavaCheck(result, questionNumber, verdict) {
+  const block = el('article', 'run java-run');
+  const line = el('pre', 'echo');
+  line.append(el('span', 'echo-prompt', 'java> '), document.createTextNode(`run tests · question ${questionNumber}`));
+  block.append(line);
+  if (verdict) block.append(verdict);
+  if (result.compile && !result.compile.ok) {
+    block.append(el('p', 'java-stage bad', 'Compile error'));
+    block.append(el('pre', 'error-text java-text', result.compile.errors.trimEnd()));
+    return block;
+  }
+  for (const test of result.tests ?? []) {
+    const title = el('p', 'java-test');
+    const mark = test.passed === true ? '✓' : test.passed === false ? '✗' : '·';
+    title.className = `java-test ${test.passed === true ? 'success' : test.passed === false ? 'bad' : 'muted'}`;
+    title.textContent = `${mark} Test ${test.number} · input: ${shortInput(test.input)}`;
+    block.append(title);
+    if (test.outcome === 'skipped') {
+      block.append(el('p', 'note', 'Not run: an earlier test did not pass.'));
+      continue;
+    }
+    appendRun(block, test);
+  }
   return block;
 }
 

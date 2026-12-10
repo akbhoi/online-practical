@@ -50,6 +50,8 @@ const worksheet = createWorksheet({
     loadDatabases();
   },
   onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
+  // A Java practical is done on the Java page.
+  onOtherPage: () => window.location.replace('/java.html'),
   onPracticalRunning: (running) => {
     practicalRunning = running;
     pageSwitch.hidden = views.console.hidden || running;

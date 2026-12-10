@@ -109,7 +109,9 @@ async function migrateSessions(pool, database, logger) {
 
 // Worksheet questions where students change tables (DDL and DML): a kind
 // column (existing questions are SELECT questions) and an optional starting
-// database (NULL: students start from an empty database).
+// database (NULL: students start from an empty database). Then Java
+// questions: a third kind, with test inputs, how outputs are compared and
+// starter code.
 async function migrateQuestions(pool, database, logger) {
   const table = `${mysql.escapeId(database)}.worksheet_questions`;
   if (!(await columnInfo(pool, database, 'worksheet_questions', 'kind'))) {
@@ -117,6 +119,36 @@ async function migrateQuestions(pool, database, logger) {
     await pool.query(
       `ALTER TABLE ${table} ADD COLUMN kind ENUM('select', 'change') NOT NULL DEFAULT 'select'
          COMMENT 'select: one SELECT is checked; change: students change tables' AFTER position`,
+    );
+  }
+  const [[kindColumn]] = await pool.query(
+    `SELECT COLUMN_TYPE AS type FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'worksheet_questions' AND COLUMN_NAME = 'kind'`,
+    [database],
+  );
+  if (!String(kindColumn.type).includes("'java'")) {
+    logger.log('Migrating worksheets: adding Java questions');
+    await pool.query(
+      `ALTER TABLE ${table} MODIFY kind ENUM('select', 'change', 'java') NOT NULL DEFAULT 'select'
+         COMMENT 'select: one SELECT is checked; change: students change tables; java: a Java program'`,
+    );
+  }
+  if (!(await columnInfo(pool, database, 'worksheet_questions', 'output_match'))) {
+    await pool.query(
+      `ALTER TABLE ${table} ADD COLUMN output_match ENUM('exact', 'last-line') NULL
+         COMMENT 'java: how outputs are compared' AFTER reference_summary`,
+    );
+  }
+  if (!(await columnInfo(pool, database, 'worksheet_questions', 'test_inputs'))) {
+    await pool.query(
+      `ALTER TABLE ${table} ADD COLUMN test_inputs JSON NULL
+         COMMENT 'java: the inputs the program is run on' AFTER output_match`,
+    );
+  }
+  if (!(await columnInfo(pool, database, 'worksheet_questions', 'starter_code'))) {
+    await pool.query(
+      `ALTER TABLE ${table} ADD COLUMN starter_code TEXT NULL
+         COMMENT 'java: what the student Java box starts with' AFTER test_inputs`,
     );
   }
   const practicalDb = await columnInfo(pool, database, 'worksheet_questions', 'practical_db');

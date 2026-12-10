@@ -19,13 +19,16 @@ CREATE TABLE IF NOT EXISTS worksheet_questions (
   question_id       INT UNSIGNED      NOT NULL AUTO_INCREMENT PRIMARY KEY,
   worksheet_id      INT UNSIGNED      NOT NULL,
   position          SMALLINT UNSIGNED NOT NULL COMMENT 'Question number, from 1',
-  kind              ENUM('select', 'change') NOT NULL DEFAULT 'select'
-                    COMMENT 'select: one SELECT is checked; change: students change tables',
+  kind              ENUM('select', 'change', 'java') NOT NULL DEFAULT 'select'
+                    COMMENT 'select: one SELECT is checked; change: students change tables; java: a Java program',
   prompt            VARCHAR(1000)     NOT NULL,
   practical_db      VARCHAR(64)       NULL COMMENT 'prac_* database the answer runs in (or starts from); NULL: empty',
-  reference_sql     TEXT              NOT NULL,
+  reference_sql     TEXT              NOT NULL COMMENT 'The answer: SQL, or for java the teacher program',
   order_matters     BOOLEAN           NOT NULL DEFAULT FALSE,
-  reference_summary JSON              NULL COMMENT 'Shape and hashes of the reference result',
+  reference_summary JSON              NULL COMMENT 'Shape and hashes of the reference result; java: expected outputs',
+  output_match      ENUM('exact', 'last-line') NULL COMMENT 'java: how outputs are compared',
+  test_inputs       JSON              NULL COMMENT 'java: the inputs the program is run on',
+  starter_code      TEXT              NULL COMMENT 'java: what the student Java box starts with',
   KEY worksheet_position (worksheet_id, position),
   CONSTRAINT fk_question_worksheet FOREIGN KEY (worksheet_id)
     REFERENCES worksheets (worksheet_id) ON DELETE CASCADE

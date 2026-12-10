@@ -56,7 +56,11 @@ export class Semaphore {
   }
 }
 
-// Checks the body of a run request: { source, inputs? }.
+// Checks the body of a run request: { source, inputs?, stopAfterFailure? }.
+// stopAfterFailure: once a run does not end normally (an exception, a time
+// or memory limit), the inputs after it are not run. Checking an answer
+// needs only the first failure, and a program stuck in a loop then costs
+// one time limit instead of one per input.
 export function validateRequest(body, limits) {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
     throw new RequestError('The request must be a JSON object');
@@ -81,7 +85,9 @@ export function validateRequest(body, limits) {
       throw new RequestError(`An input is longer than ${limits.maxInputBytes / 1024} KB`);
     }
   }
-  return { source, inputs };
+  const stopAfterFailure = body.stopAfterFailure ?? false;
+  if (typeof stopAfterFailure !== 'boolean') throw new RequestError('stopAfterFailure must be true or false');
+  return { source, inputs, stopAfterFailure };
 }
 
 function outcomeOf(result) {
@@ -132,7 +138,7 @@ export class Runner {
 
   // Returns { compile: { ok, errors, mainClass? }, runs?: [...] }.
   async run(body) {
-    const { source, inputs } = validateRequest(body, this.config.limits);
+    const { source, inputs, stopAfterFailure } = validateRequest(body, this.config.limits);
     const dirName = `r-${randomBytes(12).toString('hex')}`;
     const dir = path.join(this.config.workDir, dirName);
     await mkdir(path.join(dir, 'classes'), { recursive: true, mode: 0o700 });
@@ -148,6 +154,10 @@ export class Runner {
       }
       const runs = [];
       for (const input of inputs) {
+        if (stopAfterFailure && runs.some((r) => r.outcome !== 'ok')) {
+          runs.push({ stdout: '', stderr: '', exitCode: null, outcome: 'skipped', timeMs: 0 });
+          continue;
+        }
         runs.push(await this.#runOnce(path.join(dir, 'classes'), compiled.mainClass, input));
       }
       return { compile: { ok: true, errors: '', mainClass: compiled.mainClass }, runs };

@@ -140,10 +140,32 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   output limits. Java runs go into the same history as queries, marked
   *Java* on the teacher page, and count against the same per-minute limit.
   The gateway finds the runner through `JAVA_RUNNER_SOCKET`; without it the
-  Java tab answers that Java is not available. Java worksheets (questions
-  checked against test cases) come next.
+  Java tab answers that Java is not available.
 
   ![Java mode](docs/screenshots/java-console.png)
+* **Java worksheets.** A worksheet question can be *Students write a Java
+  program*. The teacher writes a program that answers it, exactly 4 test
+  inputs, optional starter code (what the student's Java box starts with),
+  and whether students must print **exactly the same output** or only **the
+  same last line** (prompts such as `Enter n:` at the start of it do not
+  count). Saving runs the teacher's program on every input and shows what it
+  printed; that is what students must match. Spaces at the end of a line and
+  blank lines at the end never count, and numbers may differ by up to 0.01
+  (12.5 matches 12.50). Java questions can be imported from Excel, CSV or JSON
+  like SQL ones, with the Java template (columns `question`, `type`,
+  `answer_program`, `starter_code`, `match`, `test1` to `test4`). A worksheet is all Java or all SQL. During a Java practical
+  students are taken to the Java page, where the question and its test inputs
+  (read-only) sit above the Java box. The Input box is hidden: **Run tests**
+  (or Ctrl+Enter) runs the program on every test input and marks each one ✓
+  or ✗ with what their program printed (never the teacher's output), and
+  **Submit** saves a program that passes every test. While the practical is
+  paused the page is free practice again. Questions open in order, as in SQL
+  practicals, and the teacher sees the programs and runs in the same overview.
+  After the teacher edits a Java question during a practical, students who
+  already submitted it submit again: Java answers are not re-run for the
+  whole class.
+
+  ![Java practical](docs/screenshots/java-practical.png)
 * **The browser never talks to MySQL**, and MySQL does not listen on any
   network port. The VM has no inbound ports except SSH through Google IAP.
 

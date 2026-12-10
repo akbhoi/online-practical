@@ -110,7 +110,7 @@ describe('Java free practice', () => {
     assert.equal(result.status, 200, JSON.stringify(result.body));
     assert.deepEqual(received, {
       path: '/run',
-      body: { source: 'class Main { public static void main(String[] a) {} }', inputs: ['5\n'] },
+      body: { source: 'class Main { public static void main(String[] a) {} }', inputs: ['5\n'], stopAfterFailure: false },
     });
     assert.equal(result.body.compile.ok, true);
     assert.equal(result.body.run.stdout, 'Factorial = 120\n');
