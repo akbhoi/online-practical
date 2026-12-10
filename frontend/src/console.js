@@ -4,7 +4,6 @@ import { changesDatabases, fillDatabaseSelect } from './database-picker.js';
 import { createEditor, showModifierKeys } from './editor.js';
 import { createHistory } from './history.js';
 import { connectLive } from './live.js';
-import { renderJavaFailure, renderJavaRun } from './java-render.js';
 import { renderFailure, renderRun } from './render.js';
 import { createWorksheet, looksLikeSelect, verdictLine } from './worksheet.js';
 
@@ -15,6 +14,10 @@ const views = {
   console: document.getElementById('console-view'),
 };
 const who = document.getElementById('who');
+const pageSwitch = document.getElementById('page-switch');
+// Set when the Java page sent the student here to log in: they go back
+// there once they are in.
+const returnToJava = new URLSearchParams(window.location.search).get('next') === 'java';
 const whoRoll = document.getElementById('who-roll');
 const whoDb = document.getElementById('who-db');
 const prompt = document.getElementById('prompt');
@@ -28,21 +31,6 @@ const loginSubmit = document.getElementById('login-submit');
 
 let editor = null;
 let history = null;
-// The Java box, its own up/down history, and which box is showing.
-let javaEditor = null;
-let javaHistory = null;
-let mode = 'sql';
-const MODE_KEY = 'mysql-console-mode';
-const JAVA_STARTER = `import java.util.Scanner;
-
-public class Main {
-    public static void main(String[] args) {
-        Scanner in = new Scanner(System.in);
-        
-    }
-}
-`;
-const javaInput = document.getElementById('java-input');
 const worksheet = createWorksheet({
   rail: document.getElementById('q-rail'),
   card: document.getElementById('question-card'),
@@ -85,6 +73,7 @@ let databases = { own: [], practical: [] };
 function show(name) {
   for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
   who.hidden = name !== 'console';
+  pageSwitch.hidden = name !== 'console';
 }
 
 function showDatabase(database) {
@@ -128,6 +117,10 @@ async function loadDatabases({ quiet = false } = {}) {
 
 // A student with no name on file types it once before the console opens.
 function startSession(me) {
+  if (me.name && returnToJava) {
+    window.location.replace('/java.html');
+    return;
+  }
   if (me.name) {
     startConsole(me);
     return;
@@ -236,11 +229,8 @@ function showLogin(message) {
   stopLabWatch();
   worksheet.stop();
   editor = null;
-  javaEditor = null;
-  javaInput.value = '';
   output.replaceChildren();
   document.getElementById('editor').replaceChildren();
-  document.getElementById('java-editor').replaceChildren();
   show('login');
   loginError.hidden = !message;
   loginError.textContent = message ?? '';
@@ -260,16 +250,8 @@ function startConsole(me) {
     onChange: () => worksheet.textChanged(),
     history,
   });
-  javaHistory = createHistory(`${me.roll}:java`);
-  document.getElementById('java-editor').replaceChildren();
-  javaEditor = createEditor(document.getElementById('java-editor'), {
-    language: 'java',
-    doc: JAVA_STARTER,
-    onRun: runJava,
-    history: javaHistory,
-  });
   show('console');
-  setMode(savedMode());
+  editor.focus();
   loadDatabases();
   worksheet.start();
   startLive();
@@ -312,66 +294,6 @@ async function runConsole(sql, { keepText }) {
   if (changesDatabases(sql)) await loadDatabases();
 }
 
-function savedMode() {
-  try {
-    return sessionStorage.getItem(MODE_KEY) === 'java' ? 'java' : 'sql';
-  } catch {
-    return 'sql';
-  }
-}
-
-// Shows the SQL box or the Java box. Each keeps its own text and history.
-function setMode(next) {
-  mode = next;
-  const isJava = mode === 'java';
-  views.console.classList.toggle('java-mode', isJava);
-  document.getElementById('editor').hidden = isJava;
-  document.getElementById('java-editor').hidden = !isJava;
-  document.getElementById('java-input-box').hidden = !isJava;
-  for (const node of document.querySelectorAll('.sql-only')) node.hidden = isJava;
-  for (const button of document.querySelectorAll('.lang')) {
-    button.setAttribute('aria-pressed', String(button.dataset.lang === mode));
-  }
-  try {
-    sessionStorage.setItem(MODE_KEY, mode);
-  } catch {
-    // Storage blocked: the choice lasts until the page is reloaded.
-  }
-  (isJava ? javaEditor : editor)?.focus();
-}
-
-function setBusy(busy) {
-  running = busy;
-  runButton.disabled = busy;
-  runButton.classList.toggle('busy', busy);
-}
-
-// Compiles and runs the Java program on the lab server with what the
-// student typed in the Input box. The program stays in the box.
-async function runJava(source) {
-  if (running) return;
-  if (source.trim() === '') {
-    javaEditor.focus();
-    return;
-  }
-  setBusy(true);
-  javaHistory.add(source);
-  const input = javaInput.value;
-  try {
-    const result = await api('/api/java/run', { method: 'POST', body: { source, input } });
-    output.prepend(renderJavaRun(result, input));
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401) {
-      showLogin('Your session has ended. Please log in again.');
-      return;
-    }
-    output.prepend(renderJavaFailure(error.message));
-  } finally {
-    setBusy(false);
-    javaEditor?.focus();
-  }
-}
-
 function el(tag, className, text) {
   const node = document.createElement(tag);
   node.className = className;
@@ -385,7 +307,9 @@ async function runSql(sql) {
     editor.focus();
     return;
   }
-  setBusy(true);
+  running = true;
+  runButton.disabled = true;
+  runButton.classList.add('busy');
   history.add(sql);
   const question = worksheet.activeQuestion();
   try {
@@ -415,7 +339,9 @@ async function runSql(sql) {
       await worksheet.refresh();
     }
   } finally {
-    setBusy(false);
+    running = false;
+    runButton.disabled = false;
+    runButton.classList.remove('busy');
     editor?.focus();
   }
 }
@@ -459,7 +385,7 @@ document.getElementById('name-form').addEventListener('submit', async (event) =>
   submit.disabled = true;
   try {
     const name = document.getElementById('full-name').value;
-    startConsole(await api('/api/name', { method: 'POST', body: { name } }));
+    startSession(await api('/api/name', { method: 'POST', body: { name } }));
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       showLogin('Your session has ended. Please log in again.');
@@ -477,23 +403,7 @@ document.getElementById('name-form').addEventListener('submit', async (event) =>
   }
 });
 
-runButton.addEventListener('click', () => {
-  if (mode === 'java') {
-    if (javaEditor) runJava(javaEditor.getText());
-  } else if (editor) {
-    runSql(editor.getText());
-  }
-});
-for (const button of document.querySelectorAll('.lang')) {
-  button.addEventListener('click', () => setMode(button.dataset.lang));
-}
-// Ctrl+Enter in the Input box runs the program too.
-javaInput.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-    event.preventDefault();
-    if (javaEditor) runJava(javaEditor.getText());
-  }
-});
+runButton.addEventListener('click', () => editor && runSql(editor.getText()));
 databaseSelect.addEventListener('change', () => {
   currentDatabase = databaseSelect.value || null;
   showDatabase(currentDatabase);
@@ -501,7 +411,7 @@ databaseSelect.addEventListener('change', () => {
 refreshDatabases.addEventListener('click', loadDatabases);
 document.getElementById('clear').addEventListener('click', () => {
   output.replaceChildren();
-  (mode === 'java' ? javaEditor : editor)?.focus();
+  editor?.focus();
 });
 for (const example of document.querySelectorAll('.example')) {
   example.addEventListener('click', () => {

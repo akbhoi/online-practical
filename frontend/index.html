@@ -9,6 +9,10 @@
   <body>
     <header class="topbar">
       <div class="brand"><span class="logo" aria-hidden="true">▣</span> MySQL Practice Console</div>
+      <nav class="page-switch" id="page-switch" aria-label="Language" hidden>
+        <a href="/" aria-current="page">SQL</a>
+        <a href="/java.html">Java</a>
+      </nav>
       <div class="who" id="who" hidden>
         <span id="who-roll"></span>
         <span class="db-chip" title="Current database" id="who-db"></span>
@@ -51,13 +55,9 @@
       <nav class="q-rail" id="q-rail" aria-label="Practical questions" hidden></nav>
       <div class="workspace">
         <section class="question-card" id="question-card" aria-live="polite" hidden></section>
-        <section class="editor-panel" aria-label="Code input">
+        <section class="editor-panel" aria-label="SQL input">
           <div class="editor-head">
-            <span class="lang-switch" role="group" aria-label="Language">
-              <button type="button" class="lang" data-lang="sql" aria-pressed="true">SQL</button>
-              <button type="button" class="lang" data-lang="java" aria-pressed="false">Java</button>
-            </span>
-            <span class="db-picker sql-only">
+            <span class="db-picker">
               <span class="prompt" id="prompt">mysql&gt;</span>
               <label for="database">Database</label>
               <select id="database" title="Queries run in this database"></select>
@@ -69,16 +69,11 @@
             </span>
           </div>
           <div id="editor" class="editor"></div>
-          <div id="java-editor" class="editor" hidden></div>
-          <div class="java-input" id="java-input-box" hidden>
-            <label for="java-input">Input <span class="muted small">what your program reads with Scanner, one value per line</span></label>
-            <textarea id="java-input" rows="3" spellcheck="false" autocapitalize="off" placeholder="e.g. 5"></textarea>
-          </div>
           <div class="editor-actions">
             <button type="button" class="primary" id="run">Run <span class="shortcut"><span class="mod-key">Ctrl</span>+Enter</span></button>
             <button type="button" class="submit" id="submit" hidden>✓ Submit answer</button>
             <button type="button" class="ghost" id="clear">Clear output</button>
-            <span class="examples sql-only" id="examples">Try:
+            <span class="examples" id="examples">Try:
               <button type="button" class="example">SHOW DATABASES;</button>
               <button type="button" class="example">SHOW TABLES;</button>
               <button type="button" class="example">SELECT DATABASE();</button>

@@ -127,7 +127,11 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   lab server is switched off" is let in by themselves once the teacher powers
   it on. Reloads that pages make by themselves do not count as activity for
   the idle power-off.
-* **Java practice.** The console has an **SQL | Java** switch. In Java mode
+* **Java practice.** SQL and Java are separate pages (`/` and `/java.html`);
+  an **SQL | Java** switch in the middle of the top bar moves between them,
+  and SQL is where students land. Login, the name question and "the lab
+  server is off" stay on the SQL page, which sends students back to the Java
+  page when they came from it. On the Java page
   students write a program with any class name, type what it reads with
   `Scanner` in the Input box and press Run; they see what it printed, javac's
   own compile errors or the exception, like a terminal. Programs are compiled
