@@ -158,6 +158,24 @@ describe('Java free practice', () => {
     assert.equal((await runJava('class Main {}')).status, 502);
   });
 
+  it('closes Java practice while a practical runs, and opens it while paused', async () => {
+    const started = await call('/v1/teacher/session/start', { title: 'Java closed test' });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const sessionId = started.body.id;
+    try {
+      reply = okRun('hi\n');
+      const closed = await runJava('class Main {}');
+      assert.equal(closed.status, 409);
+      assert.match(closed.body.error, /A practical is running/);
+      assert.equal((await call('/v1/teacher/session/pause', { sessionId })).status, 200);
+      const open = await runJava('class Main {}');
+      assert.equal(open.status, 200, JSON.stringify(open.body));
+    } finally {
+      await call('/v1/teacher/session/end', { sessionId });
+      await pool.query(`DELETE FROM ${mysql.escapeId(ADMIN_DB)}.practical_sessions WHERE session_id = ?`, [sessionId]);
+    }
+  });
+
   it('says Java is unavailable when the runner is down', async () => {
     await new Promise((resolve) => fakeRunner.close(resolve));
     fakeRunner = null;

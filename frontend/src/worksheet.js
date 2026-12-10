@@ -64,6 +64,8 @@ export function createWorksheet({
   onWorkspaceReset,
   onSessionEnded,
   onPracticalChanged,
+  // Called with true while a practical runs for the student (not paused).
+  onPracticalRunning,
 }) {
   let timer = null;
   let pollMs = POLL_FAST_MS;
@@ -292,6 +294,7 @@ export function createWorksheet({
     const practicalChanged = nextShape !== lastShape;
     lastShape = nextShape;
     if (practicalChanged) onPracticalChanged?.();
+    onPracticalRunning?.(Boolean(next.practical && !next.practical.paused));
     data = next;
     const current = selected();
     if (current && !current.locked) {

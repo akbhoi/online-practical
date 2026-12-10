@@ -208,6 +208,11 @@ export async function createGateway(config, { logger = console } = {}) {
       const source = requireString(body, 'source');
       if (source.trim() === '') throw new ValidationError('Type a program first');
       const input = body.input === undefined ? '' : requireString(body, 'input');
+      // During a practical students work on its questions, not free Java.
+      const practical = await progress.runningSessionFor(student.classId);
+      if (practical && !practical.paused) {
+        throw new HttpError(409, 'A practical is running, so Java practice is closed until your teacher ends or pauses it.');
+      }
       const response = await java.run(source, [input]);
       const problem = javaRunProblem(response);
       await progress.logRun({ student, sql: source, language: 'java', problem });

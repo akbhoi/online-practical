@@ -18,6 +18,9 @@ const pageSwitch = document.getElementById('page-switch');
 // Set when the Java page sent the student here to log in: they go back
 // there once they are in.
 const returnToJava = new URLSearchParams(window.location.search).get('next') === 'java';
+// While a practical runs (not paused) the SQL | Java switch is hidden, so
+// students stay on the practical.
+let practicalRunning = false;
 const whoRoll = document.getElementById('who-roll');
 const whoDb = document.getElementById('who-db');
 const prompt = document.getElementById('prompt');
@@ -47,6 +50,10 @@ const worksheet = createWorksheet({
     loadDatabases();
   },
   onSessionEnded: () => showLogin('Your session has ended. Please log in again.'),
+  onPracticalRunning: (running) => {
+    practicalRunning = running;
+    pageSwitch.hidden = views.console.hidden || running;
+  },
   // A practical started, ended, paused or resumed: its databases and the
   // student's class may have changed too.
   onPracticalChanged: () => {
@@ -73,7 +80,7 @@ let databases = { own: [], practical: [] };
 function show(name) {
   for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
   who.hidden = name !== 'console';
-  pageSwitch.hidden = name !== 'console';
+  pageSwitch.hidden = name !== 'console' || practicalRunning;
 }
 
 function showDatabase(database) {

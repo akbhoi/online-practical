@@ -1,13 +1,22 @@
 // The Java page: a Java box, an Input box and terminal-style output. Login,
 // the name question and "the lab server is off" live on the SQL page, so
 // this page sends the student there and they come back after logging in.
+// While a practical runs for the student's class, this page is closed: it
+// goes to the SQL page, where the practical is.
 import './styles.css';
-import { api, ApiError } from './api.js';
+import { api, API_BASE, ApiError } from './api.js';
 import { createEditor, showModifierKeys } from './editor.js';
 import { createHistory } from './history.js';
 import { renderJavaFailure, renderJavaRun } from './java-render.js';
+import { connectLive } from './live.js';
 
 const LOGIN_PAGE = '/?next=java';
+// How often to check for a practical starting: often without the live
+// socket, rarely with it (the socket says when to look).
+const CHECK_FAST_MS = 10000;
+const CHECK_SLOW_MS = 60000;
+// Spread a class's checks after a hint, as the SQL page does.
+const HINT_SPREAD_MS = 1500;
 const STARTER = `import java.util.Scanner;
 
 public class Main {
@@ -24,6 +33,37 @@ const input = document.getElementById('java-input');
 let editor = null;
 let history = null;
 let running = false;
+let checkTimer = null;
+let checkMs = CHECK_FAST_MS;
+
+// During a practical students work on its questions on the SQL page, so
+// the Java page closes itself and goes there.
+async function checkPractical() {
+  let worksheet;
+  try {
+    worksheet = await api('/api/worksheet');
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      toLogin();
+      return;
+    }
+    console.error('Could not check for a running practical', error);
+    return;
+  }
+  if (worksheet.practical && !worksheet.practical.paused) window.location.replace('/');
+}
+
+function scheduleCheck() {
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(async () => {
+    if (document.visibilityState === 'visible') await checkPractical();
+    scheduleCheck();
+  }, checkMs);
+}
+
+function spreadCheck() {
+  setTimeout(checkPractical, Math.random() * HINT_SPREAD_MS);
+}
 
 function toLogin() {
   window.location.replace(LOGIN_PAGE);
@@ -55,6 +95,8 @@ async function run(source) {
       return;
     }
     output.prepend(renderJavaFailure(error.message));
+    // 409: a practical started; the SQL page has it.
+    if (error instanceof ApiError && error.status === 409) await checkPractical();
   } finally {
     setBusy(false);
     editor.focus();
@@ -78,6 +120,20 @@ function start(me) {
   document.getElementById('who').hidden = false;
   document.getElementById('page-switch').hidden = false;
   editor.focus();
+  connectLive({
+    base: API_BASE,
+    role: 'student',
+    onHint: (topic) => {
+      if (topic === 'worksheet' || topic === 'power') spreadCheck();
+    },
+    onReconnect: spreadCheck,
+    onStateChange: (connected) => {
+      checkMs = connected ? CHECK_SLOW_MS : CHECK_FAST_MS;
+      scheduleCheck();
+    },
+    onSessionEnded: toLogin,
+  });
+  scheduleCheck();
 }
 
 runButton.addEventListener('click', () => editor && run(editor.getText()));
@@ -118,6 +174,14 @@ async function init() {
   // A student who has not typed their name yet is asked on the SQL page.
   if (!me.name) {
     toLogin();
+    return;
+  }
+  const worksheet = await api('/api/worksheet').catch((error) => {
+    console.error('Could not check for a running practical', error);
+    return null;
+  });
+  if (worksheet?.practical && !worksheet.practical.paused) {
+    window.location.replace('/');
     return;
   }
   start(me);
