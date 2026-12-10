@@ -36,15 +36,20 @@ function post(socketPath, path, payload) {
       (res) => {
         const chunks = [];
         let size = 0;
+        // Set once the response is too large: later stream events are ignored.
+        let aborted = false;
         res.on('data', (chunk) => {
+          if (aborted) return;
           size += chunk.length;
           if (size > MAX_RESPONSE_BYTES) {
+            aborted = true;
             req.destroy(new Error('The Java runner sent too large a response'));
             return;
           }
           chunks.push(chunk);
         });
         res.on('end', () => {
+          if (aborted) return;
           let parsed;
           try {
             parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -71,12 +76,14 @@ function isRun(value) {
     && Number.isFinite(value.timeMs);
 }
 
-// Checks the runner's answer has the shape the console relies on.
-function validResponse(body) {
+// Checks the runner's answer has the shape the console relies on: after a
+// successful compile, one run per input.
+function validResponse(body, inputCount) {
   const compile = body?.compile;
   if (!compile || typeof compile.ok !== 'boolean' || typeof compile.errors !== 'string') return false;
   if (!compile.ok) return true;
-  return typeof compile.mainClass === 'string' && Array.isArray(body.runs) && body.runs.every(isRun);
+  return typeof compile.mainClass === 'string' && Array.isArray(body.runs)
+    && body.runs.length === inputCount && body.runs.every(isRun);
 }
 
 export function createJavaClient({ socketPath, logger = console }) {
@@ -97,7 +104,7 @@ export function createJavaClient({ socketPath, logger = console }) {
       const { status, body } = response;
       if (status === 400) throw new JavaRunnerError(400, String(body?.error ?? 'The program could not be run'));
       if (status === 503) throw new JavaRunnerError(429, 'Too many programs are running. Try again in a few seconds.', 5);
-      if (status !== 200 || !validResponse(body)) {
+      if (status !== 200 || !validResponse(body, inputs.length)) {
         logger.error(`Java runner answered ${status}: ${JSON.stringify(body).slice(0, 500)}`);
         throw new JavaRunnerError(502, 'The Java runner failed. Try again; tell your teacher if it keeps happening.');
       }

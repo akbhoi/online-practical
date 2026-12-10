@@ -154,6 +154,8 @@ describe('Java free practice', () => {
     reply = { status: 200, body: { compile: { ok: true, errors: '' } } };
     const result = await runJava('class Main {}');
     assert.equal(result.status, 502);
+    reply = { status: 200, body: { compile: { ok: true, errors: '', mainClass: 'Main' }, runs: [] } };
+    assert.equal((await runJava('class Main {}')).status, 502);
   });
 
   it('says Java is unavailable when the runner is down', async () => {
