@@ -1011,6 +1011,8 @@ export class ProgressStore {
         if (!change && !locked) entry.lastRun = lastRuns.get(q.id) ?? null;
         if (q.kind === 'java' && !locked) {
           entry.tests = q.tests.length;
+          // The inputs are shown to students; the expected outputs are not.
+          entry.testInputs = q.tests;
           entry.match = q.match;
           // The history keeps the first 2000 characters of a program; a cut
           // program would not compile, so it is not offered back.

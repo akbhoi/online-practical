@@ -206,6 +206,8 @@ describe('Java worksheets', () => {
       body.questions.map((q) => [q.number, q.kind, q.locked, q.tests ?? null, q.match ?? null, q.database]),
       [[1, 'java', false, 2, 'last-line', null], [2, 'java', true, null, null, null]],
     );
+    assert.deepEqual(body.questions[0].testInputs, ['5', '10\n']);
+    assert.equal(body.questions[1].testInputs, undefined);
     // Free runs with the student's own input stay open in a Java practical.
     const free = await student('java/run', { source: EVEN_ODD, input: '3' });
     assert.equal(free.status, 200, JSON.stringify(free.body));

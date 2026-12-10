@@ -3,8 +3,9 @@
 // this page sends the student there and they come back after logging in.
 //
 // During a Java practical the page shows its questions (worksheet.js) above
-// the Java box: Run still tries the program with the Input box, and Check
-// runs it on the question's test inputs. During an SQL practical the page
+// the Java box, with each question's test inputs. The Input box and Run are
+// hidden then: Run tests (also Ctrl+Enter) runs the program on those inputs.
+// While the practical is paused the page is free practice again. During an SQL practical the page
 // goes to the SQL page, where that practical is.
 import './styles.css';
 import { api, API_BASE, ApiError } from './api.js';
@@ -32,6 +33,7 @@ const runButton = document.getElementById('run');
 const checkButton = document.getElementById('check');
 const pageSwitch = document.getElementById('page-switch');
 const input = document.getElementById('java-input');
+const inputBox = document.querySelector('.java-input');
 let editor = null;
 let history = null;
 let running = false;
@@ -61,11 +63,20 @@ function toLogin() {
   window.location.replace(LOGIN_PAGE);
 }
 
-// Check is offered while an open Java question is selected.
-function updateCheck() {
+// The open Java question being answered, or null (free practice).
+function answering() {
   const question = worksheet.activeQuestion();
-  checkButton.hidden = !(question && question.kind === 'java');
-  if (!checkButton.hidden) checkButton.textContent = `Check answer ${question.number}`;
+  const practical = worksheet.practical();
+  return question && question.kind === 'java' && practical && !practical.paused ? question : null;
+}
+
+// While a question is answered, Run tests replaces Run and the Input box.
+function updateCheck() {
+  const question = answering();
+  checkButton.hidden = !question;
+  runButton.hidden = Boolean(question);
+  inputBox.hidden = Boolean(question);
+  if (question) checkButton.textContent = `Run tests for question ${question.number}`;
 }
 
 function setBusy(busy) {
@@ -114,9 +125,9 @@ async function run(source) {
 // Runs the program on the selected question's test inputs. When every test
 // passes, Submit appears.
 async function check() {
-  const question = worksheet.activeQuestion();
+  const question = answering();
   const source = editor?.getText() ?? '';
-  if (running || !question || question.kind !== 'java') return;
+  if (running || !question) return;
   if (source.trim() === '') {
     editor?.focus();
     return;
@@ -140,7 +151,8 @@ function start(me) {
   editor = createEditor(document.getElementById('editor'), {
     language: 'java',
     doc: STARTER,
-    onRun: run,
+    // Ctrl+Enter runs the tests while a question is answered.
+    onRun: (source) => (answering() ? check() : run(source)),
     onChange: () => worksheet.textChanged(),
     history,
   });

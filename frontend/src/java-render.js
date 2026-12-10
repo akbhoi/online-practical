@@ -86,7 +86,7 @@ function shortInput(input) {
 export function renderJavaCheck(result, questionNumber, verdict) {
   const block = el('article', 'run java-run');
   const line = el('pre', 'echo');
-  line.append(el('span', 'echo-prompt', 'java> '), document.createTextNode(`check · question ${questionNumber}`));
+  line.append(el('span', 'echo-prompt', 'java> '), document.createTextNode(`run tests · question ${questionNumber}`));
   block.append(line);
   if (verdict) block.append(verdict);
   if (result.compile && !result.compile.ok) {

@@ -232,13 +232,13 @@ export function createWorksheet({
       resetButton.addEventListener('click', () => resetWorkspace(question, resetButton));
       card.append(resetButton);
     } else if (java) {
-      const tests = question.tests === 1 ? 'a test input' : `${question.tests} test inputs`;
+      card.append(javaTests(question));
       const compared = question.match === 'last-line' ? 'the last line your program prints' : 'everything your program prints';
       card.append(
         el(
           'p',
           'question-help muted small',
-          `Write your program below. Run tries it with what you type in the Input box. Check runs it on ${tests} and compares ${compared} with the right answer. When every test passes, press Submit to save it and go on.`,
+          `Write your program below and press Run tests: it runs on every input above and compares ${compared} with the right answer. When every test passes, press Submit to save it and go on.`,
         ),
       );
     } else {
@@ -246,6 +246,19 @@ export function createWorksheet({
         el('p', 'question-help muted small', 'Write your query below and press Run. When the result is right, press Submit to save it and go on.'),
       );
     }
+  }
+
+  // The inputs a Java question's program is run on, read-only.
+  function javaTests(question) {
+    const box = el('div', 'test-inputs');
+    const inputs = question.testInputs ?? [];
+    inputs.forEach((input, i) => {
+      const item = el('div', 'test-input');
+      item.append(el('span', 'test-input-label', `Test ${i + 1} input`));
+      item.append(el('pre', input.trim() === '' ? 'muted' : '', input.trim() === '' ? '(no input)' : input.replace(/\n+$/, '')));
+      box.append(item);
+    });
+    return box;
   }
 
   async function resetWorkspace(question, button) {
@@ -477,6 +490,8 @@ export function createWorksheet({
     poll: () => refresh(),
     setLive,
     activeQuestion,
+    // The running practical as last loaded, or null.
+    practical: () => data.practical,
     runChecked,
     textChanged,
   };

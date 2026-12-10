@@ -150,11 +150,12 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   runs the teacher's program on every input and shows what it printed; that is
   what students must match. Spaces at the end of a line and blank lines at the
   end never count. A worksheet is all Java or all SQL. During a Java practical
-  students are taken to the Java page, where the questions sit above the Java
-  box: **Run** still tries the program with their own input, **Check answer**
-  runs it on every test input and marks each one ✓ or ✗ with what their
-  program printed (never the teacher's output), and **Submit** saves a
-  program that passes every test. Questions open in order, as in SQL
+  students are taken to the Java page, where the question and its test inputs
+  (read-only) sit above the Java box. The Input box is hidden: **Run tests**
+  (or Ctrl+Enter) runs the program on every test input and marks each one ✓
+  or ✗ with what their program printed (never the teacher's output), and
+  **Submit** saves a program that passes every test. While the practical is
+  paused the page is free practice again. Questions open in order, as in SQL
   practicals, and the teacher sees the programs and runs in the same overview.
   After the teacher edits a Java question during a practical, students who
   already submitted it submit again: Java answers are not re-run for the
