@@ -17,18 +17,23 @@ import { countColumn, EditorSelection, EditorState, Prec } from '@codemirror/sta
 import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 
-// Colours come from CSS variables so the editor follows light and dark mode.
+// GitHub's colour scheme (Primer): red keywords and primitive types, dark
+// blue strings, blue numbers and constants, purple method names, orange
+// class and type names, grey comments. The colours come from CSS variables,
+// so the editor follows light and dark mode.
 const codeHighlight = HighlightStyle.define([
-  { tag: tags.keyword, color: 'var(--syn-keyword)', fontWeight: '600' },
-  { tag: [tags.string, tags.special(tags.string)], color: 'var(--syn-string)' },
+  { tag: [tags.keyword, tags.self, tags.standard(tags.typeName)], color: 'var(--syn-keyword)' },
+  { tag: [tags.string, tags.special(tags.string), tags.character], color: 'var(--syn-string)' },
   { tag: [tags.number, tags.bool, tags.null], color: 'var(--syn-number)' },
   { tag: [tags.lineComment, tags.blockComment], color: 'var(--syn-comment)', fontStyle: 'italic' },
   { tag: [tags.operator, tags.punctuation], color: 'var(--syn-operator)' },
-  { tag: [tags.typeName, tags.standard(tags.name)], color: 'var(--syn-type)' },
+  // Java: class names (Scanner, String, Math); SQL: types such as INT.
+  { tag: [tags.typeName, tags.className, tags.definition(tags.typeName), tags.standard(tags.name)], color: 'var(--syn-type)' },
+  // Java: method names (println, nextInt, main).
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: 'var(--syn-function)' },
+  // SQL: names in backquotes; Java: annotations such as @Override.
   { tag: tags.special(tags.name), color: 'var(--syn-identifier)' },
-  // Java: class names and annotations.
-  { tag: [tags.className, tags.definition(tags.typeName)], color: 'var(--syn-type)' },
-  { tag: [tags.annotation, tags.meta], color: 'var(--syn-identifier)' },
+  { tag: [tags.annotation, tags.meta], color: 'var(--syn-function)' },
 ]);
 
 const editorTheme = EditorView.theme({
@@ -190,6 +195,62 @@ export function createEditor(
     setText: (text) => setText(view, text),
     focus: () => view.focus(),
   };
+}
+
+const boxTheme = EditorView.theme({
+  '&': {
+    fontSize: '14px',
+    backgroundColor: 'var(--editor-bg)',
+    color: 'var(--text)',
+    border: '1px solid var(--border-strong)',
+    borderRadius: 'var(--radius-sm)',
+  },
+  '&.cm-focused': { outline: 'none', borderColor: 'var(--accent)', boxShadow: 'var(--ring)' },
+  '.cm-content': { fontFamily: 'var(--mono)', padding: '8px 0', caretColor: 'var(--text)' },
+  '.cm-line': { padding: '0 10px' },
+  '.cm-scroller': { maxHeight: '40vh', overflow: 'auto' },
+  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'var(--selection) !important' },
+  '.cm-cursor': { borderLeftColor: 'var(--text)' },
+  '.cm-placeholder': { color: 'var(--muted)' },
+  '.cm-matchingBracket': { backgroundColor: 'var(--bracket)', outline: 'none' },
+});
+
+// A plain code box with the same colours as the console, for the teacher's
+// answer programs and queries. id goes on the editable area, so a label
+// can point at it; onChange receives the text after every edit.
+export function createCodeBox(parent, { language = 'sql', doc = '', id, label, placeholderText, minLines = 3, onChange } = {}) {
+  const lang = LANGUAGES[language];
+  if (!lang) throw new Error(`Unknown editor language: ${language}`);
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc,
+      extensions: [
+        Prec.highest(keymap.of([{ key: 'Enter', run: lang.newline, shift: lang.newline }])),
+        undoHistory(),
+        drawSelection(),
+        indentOnInput(),
+        bracketMatching(),
+        ...lang.extensions(),
+        syntaxHighlighting(codeHighlight),
+        boxTheme,
+        EditorView.theme({ '.cm-content': { minHeight: `${minLines * 1.5 + 1}em` } }),
+        placeholder(placeholderText ?? ''),
+        EditorView.lineWrapping,
+        EditorView.contentAttributes.of({
+          ...(id ? { id } : {}),
+          'aria-label': label ?? lang.label,
+          spellcheck: 'false',
+          autocapitalize: 'off',
+        }),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged && onChange) onChange(update.state.doc.toString());
+        }),
+        keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+      ],
+    }),
+  });
+  return { view, getText: () => view.state.doc.toString(), focus: () => view.focus() };
 }
 
 // Shortcut labels on the page say Ctrl; on a Mac the key is Cmd.
