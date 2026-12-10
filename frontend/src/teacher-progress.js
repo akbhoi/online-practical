@@ -472,7 +472,9 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     for (const h of data.history) {
       const item = el('li', h.outcome === 'error' ? 'history-error' : '');
       const meta = el('div', 'history-meta');
-      meta.append(el('span', '', String(h.ranAt).slice(0, 19)), el('span', 'mono', h.database ?? '(none)'));
+      // Java runs have no database; their text is the program.
+      const where = h.language === 'java' ? 'Java' : (h.database ?? '(none)');
+      meta.append(el('span', '', String(h.ranAt).slice(0, 19)), el('span', 'mono', where));
       if (h.questionId !== null) meta.append(el('span', 'tag', 'answer'));
       if (h.outcome === 'error') meta.append(el('span', 'bad', 'error'));
       item.append(meta, el('pre', 'sql', h.sql));

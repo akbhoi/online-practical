@@ -4,6 +4,7 @@ import { createActivityRecorder } from './activity.js';
 import { createAdminPool, ensureAdminSchema } from './admin-db.js';
 import { AnswerRunner } from './answer-runner.js';
 import { parseStudentCsv } from './csv.js';
+import { createJavaClient, javaRunProblem } from './java-client.js';
 import { normalizeDatabaseChoice, normalizeRoll, normalizeUsername, ValidationError } from './identity.js';
 import { migrateAdminDatabase } from './migrations.js';
 import { dummyHash, verifyPassword } from './passwords.js';
@@ -121,6 +122,7 @@ export async function createGateway(config, { logger = console } = {}) {
     throw error;
   }
   progress.startPurgeSchedule();
+  const java = createJavaClient({ socketPath: config.javaRunnerSocket, logger });
   const verifier = new SignatureVerifier(config.sharedSecret);
   const activity = createActivityRecorder({ file: config.activityFile, logger });
 
@@ -196,6 +198,20 @@ export async function createGateway(config, { logger = console } = {}) {
       const response = await runner.run(student.studentId, sql, { database: normalizeDatabaseChoice(body.database) });
       await progress.logRun({ student, sql, database: response.database, response });
       return response;
+    },
+
+    // Free practice in Java: compiles and runs the student's program on the
+    // input they typed. Counts against the same per-minute limit as queries.
+    async 'student/java/run'(body) {
+      const student = await requireStudent(body);
+      limitStudent(student.studentId);
+      const source = requireString(body, 'source');
+      if (source.trim() === '') throw new ValidationError('Type a program first');
+      const input = body.input === undefined ? '' : requireString(body, 'input');
+      const response = await java.run(source, [input]);
+      const problem = javaRunProblem(response);
+      await progress.logRun({ student, sql: source, language: 'java', problem });
+      return response.compile.ok ? { compile: response.compile, run: response.runs[0] } : { compile: response.compile };
     },
 
     async 'student/databases'(body) {

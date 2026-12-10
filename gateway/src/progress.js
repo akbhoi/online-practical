@@ -710,27 +710,39 @@ export class ProgressStore {
 
   // Records one run from the console. Never throws: a failed history write
   // must not fail the student's query, so it is logged instead.
-  async logRun({ student, sql, database, response, questionId = null }) {
+  // Records a run in the query history. An SQL run passes the gateway's
+  // response; a Java run passes language 'java', its source as sql and
+  // problem: why it failed, or null.
+  async logRun({ student, sql, database = null, response, questionId = null, language = 'sql', problem = null }) {
     const { studentId } = student;
     try {
-      const results = Array.isArray(response?.results) ? response.results : [];
-      const error = results.find((r) => r.kind === 'error');
-      const statements = new Set(results.map((r) => r.statement).filter(Boolean)).size || (error ? 1 : 0);
+      let statements;
+      let errorMessage;
+      if (language === 'java') {
+        statements = 1;
+        errorMessage = problem;
+      } else {
+        const results = Array.isArray(response?.results) ? response.results : [];
+        const error = results.find((r) => r.kind === 'error');
+        statements = new Set(results.map((r) => r.statement).filter(Boolean)).size || (error ? 1 : 0);
+        errorMessage = error ? String(error.message ?? '') : null;
+      }
       const session = await this.runningSessionFor(student.classId);
       await this.pool.query(
         `INSERT INTO ${this.t.log}
-           (student_id, session_id, question_id, database_name, sql_text, statements, outcome, error_message)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+           (student_id, session_id, question_id, language, database_name, sql_text, statements, outcome, error_message)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           studentId,
           // Queries run while the practical is paused are not part of it.
           session && !session.paused ? session.id : null,
           questionId,
+          language,
           typeof database === 'string' ? cut(database, 64) : null,
           cut(sql.trim(), LOG_SQL_LENGTH),
           Math.min(statements, 65535),
-          error ? 'error' : 'ok',
-          error ? cut(String(error.message ?? ''), MESSAGE_LENGTH) : null,
+          errorMessage === null ? 'ok' : 'error',
+          errorMessage === null ? null : cut(errorMessage, MESSAGE_LENGTH),
         ],
       );
     } catch (error) {
@@ -746,13 +758,14 @@ export class ProgressStore {
       params.push(sessionId);
     }
     const [rows] = await this.pool.query(
-      `SELECT log_id, ran_at, database_name, sql_text, statements, outcome, error_message, question_id
+      `SELECT log_id, ran_at, language, database_name, sql_text, statements, outcome, error_message, question_id
          FROM ${this.t.log} WHERE ${where} ORDER BY log_id DESC LIMIT ${Math.min(limit, HISTORY_LIMIT)}`,
       params,
     );
     return rows.map((r) => ({
       id: Number(r.log_id),
       ranAt: r.ran_at,
+      language: r.language,
       database: r.database_name,
       sql: r.sql_text,
       statements: r.statements,

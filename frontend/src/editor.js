@@ -1,4 +1,5 @@
-import { defaultKeymap, history as undoHistory, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history as undoHistory, historyKeymap, indentWithTab, insertNewlineAndIndent } from '@codemirror/commands';
+import { java } from '@codemirror/lang-java';
 import { MySQL, sql } from '@codemirror/lang-sql';
 import {
   bracketMatching,
@@ -17,7 +18,7 @@ import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view
 import { tags } from '@lezer/highlight';
 
 // Colours come from CSS variables so the editor follows light and dark mode.
-const sqlHighlight = HighlightStyle.define([
+const codeHighlight = HighlightStyle.define([
   { tag: tags.keyword, color: 'var(--syn-keyword)', fontWeight: '600' },
   { tag: [tags.string, tags.special(tags.string)], color: 'var(--syn-string)' },
   { tag: [tags.number, tags.bool, tags.null], color: 'var(--syn-number)' },
@@ -25,6 +26,9 @@ const sqlHighlight = HighlightStyle.define([
   { tag: [tags.operator, tags.punctuation], color: 'var(--syn-operator)' },
   { tag: [tags.typeName, tags.standard(tags.name)], color: 'var(--syn-type)' },
   { tag: tags.special(tags.name), color: 'var(--syn-identifier)' },
+  // Java: class names and annotations.
+  { tag: [tags.className, tags.definition(tags.typeName)], color: 'var(--syn-type)' },
+  { tag: [tags.annotation, tags.meta], color: 'var(--syn-identifier)' },
 ]);
 
 const editorTheme = EditorView.theme({
@@ -89,15 +93,34 @@ const dedentClosingBracket = EditorView.inputHandler.of((view, from, to, text) =
   return true;
 });
 
-// Creates the SQL input. onRun receives the full text; history is an object
-// with previous(current) / next(current) that returns text or null.
-// Enter always starts a new line, indented like the one before; Tab and
-// Shift+Tab indent and unindent; Ctrl+Enter, or Cmd+Enter on a
+// What differs between the SQL box and the Java box. Java's own grammar
+// knows where every line should be indented, so Enter simply uses it.
+const LANGUAGES = {
+  sql: {
+    extensions: () => [dedentClosingBracket, sql({ dialect: MySQL }), indentUnit.of('  ')],
+    newline: newlineKeepIndent,
+    label: 'SQL statement',
+    placeholder: 'Type an SQL statement, e.g. SHOW TABLES;',
+  },
+  java: {
+    extensions: () => [java(), indentUnit.of('    ')],
+    newline: insertNewlineAndIndent,
+    label: 'Java program',
+    placeholder: 'Type a Java program with a main method',
+  },
+};
+
+// Creates a code input. language is 'sql' or 'java'. onRun receives the
+// full text; history is an object with previous(current) / next(current)
+// that returns text or null. Enter always starts a new line, indented; Tab
+// and Shift+Tab indent and unindent; Ctrl+Enter, or Cmd+Enter on a
 // Mac, runs everything in the box.
 export function createEditor(
   parent,
-  { onRun, onChange, history, placeholderText = 'Type an SQL statement, e.g. SHOW TABLES;' },
+  { onRun, onChange, history, language = 'sql', doc = '', placeholderText } = {},
 ) {
+  const lang = LANGUAGES[language];
+  if (!lang) throw new Error(`Unknown editor language: ${language}`);
   const setText = (view, text) => {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
   };
@@ -109,7 +132,7 @@ export function createEditor(
 
   const consoleKeys = keymap.of([
     { key: 'Mod-Enter', run },
-    { key: 'Enter', run: newlineKeepIndent, shift: newlineKeepIndent },
+    { key: 'Enter', run: lang.newline, shift: lang.newline },
     {
       key: 'ArrowUp',
       run: (view) => {
@@ -139,21 +162,19 @@ export function createEditor(
   const view = new EditorView({
     parent,
     state: EditorState.create({
-      doc: '',
+      doc,
       extensions: [
         Prec.highest(consoleKeys),
         undoHistory(),
         drawSelection(),
         indentOnInput(),
-        dedentClosingBracket,
         bracketMatching(),
-        sql({ dialect: MySQL }),
-        syntaxHighlighting(sqlHighlight),
+        ...lang.extensions(),
+        syntaxHighlighting(codeHighlight),
         editorTheme,
-        placeholder(placeholderText),
+        placeholder(placeholderText ?? lang.placeholder),
         EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ 'aria-label': 'SQL statement', spellcheck: 'false', autocapitalize: 'off' }),
-        indentUnit.of('  '),
+        EditorView.contentAttributes.of({ 'aria-label': lang.label, spellcheck: 'false', autocapitalize: 'off' }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && onChange) onChange(update.state.doc.toString());
         }),

@@ -51,9 +51,13 @@
       <nav class="q-rail" id="q-rail" aria-label="Practical questions" hidden></nav>
       <div class="workspace">
         <section class="question-card" id="question-card" aria-live="polite" hidden></section>
-        <section class="editor-panel" aria-label="SQL input">
+        <section class="editor-panel" aria-label="Code input">
           <div class="editor-head">
-            <span class="db-picker">
+            <span class="lang-switch" role="group" aria-label="Language">
+              <button type="button" class="lang" data-lang="sql" aria-pressed="true">SQL</button>
+              <button type="button" class="lang" data-lang="java" aria-pressed="false">Java</button>
+            </span>
+            <span class="db-picker sql-only">
               <span class="prompt" id="prompt">mysql&gt;</span>
               <label for="database">Database</label>
               <select id="database" title="Queries run in this database"></select>
@@ -65,11 +69,16 @@
             </span>
           </div>
           <div id="editor" class="editor"></div>
+          <div id="java-editor" class="editor" hidden></div>
+          <div class="java-input" id="java-input-box" hidden>
+            <label for="java-input">Input <span class="muted small">what your program reads with Scanner, one value per line</span></label>
+            <textarea id="java-input" rows="3" spellcheck="false" autocapitalize="off" placeholder="e.g. 5"></textarea>
+          </div>
           <div class="editor-actions">
             <button type="button" class="primary" id="run">Run <span class="shortcut"><span class="mod-key">Ctrl</span>+Enter</span></button>
             <button type="button" class="submit" id="submit" hidden>✓ Submit answer</button>
             <button type="button" class="ghost" id="clear">Clear output</button>
-            <span class="examples" id="examples">Try:
+            <span class="examples sql-only" id="examples">Try:
               <button type="button" class="example">SHOW DATABASES;</button>
               <button type="button" class="example">SHOW TABLES;</button>
               <button type="button" class="example">SELECT DATABASE();</button>
