@@ -421,6 +421,9 @@ export class ProgressStore {
   // returns what it printed, or throws a ValidationError naming the question.
   async javaSummary(question, label) {
     if (!this.java) throw new ValidationError(`${label}: Java is not set up on the lab server`);
+    if (!Array.isArray(question.tests) || question.tests.length === 0) {
+      throw new ValidationError(`${label}: the question has no test inputs; edit it and add them`);
+    }
     let response;
     try {
       response = await this.java.run(question.referenceSql, question.tests);
