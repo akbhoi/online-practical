@@ -13,7 +13,7 @@ routes = [
 
 [vars]
 # Exact origin of the Cloudflare Pages front end (no trailing slash).
-ALLOWED_ORIGIN = "https://mysql.akbhoi.com"
+ALLOWED_ORIGIN = "https://practical.akbhoi.com"
 # Public hostname of the Cloudflare Tunnel that leads to the query gateway.
 GATEWAY_URL = "https://mysql-gw.akbhoi.com"
 # The VM the teacher page powers on and off (docs/SETUP.md, "Power control").
