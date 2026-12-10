@@ -118,13 +118,13 @@ async function check() {
   const source = editor?.getText() ?? '';
   if (running || !question || question.kind !== 'java') return;
   if (source.trim() === '') {
-    editor.focus();
+    editor?.focus();
     return;
   }
   history.add(source);
   await withBusy(checkButton, async () => {
     const result = await api('/api/check', { method: 'POST', body: { questionId: question.id, sql: source } });
-    const line = verdictLine(result.verdict?.status, result.verdict?.reason, { java: true });
+    const line = verdictLine(result.verdict.status, result.verdict.reason, { java: true });
     if (line && result.verdict.status === 'correct') line.textContent += ' · press Submit to save it and go on';
     output.prepend(renderJavaCheck(result, question.number, line));
     worksheet.runChecked(question, source, result.verdict);
