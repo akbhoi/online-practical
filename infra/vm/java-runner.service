@@ -1,0 +1,50 @@
+[Unit]
+Description=MySQL practice console Java runner (compiles and runs students' Java in a sandbox)
+After=network.target
+
+[Service]
+Type=simple
+User=javarunner
+Group=javarunner
+WorkingDirectory=/opt/mysql-console/java-runner
+Environment=NODE_ENV=production
+Environment=JAVA_RUNNER_SOCKET=/run/java-runner/runner.sock
+# The socket itself is open to all; its folder (below) lets in only this
+# user and the gateway's group, mysqlconsole.
+Environment=JAVA_RUNNER_SOCKET_MODE=0666
+Environment=JAVA_RUNNER_WORK_DIR=/var/lib/java-runner/work
+# Optional overrides of the limits in java-runner/README.md.
+EnvironmentFile=-/etc/mysql-console/java-runner.env
+RuntimeDirectory=java-runner
+RuntimeDirectoryMode=0750
+StateDirectory=java-runner/work
+StateDirectoryMode=0700
+# + runs as root: the gateway's group may open the socket folder.
+ExecStartPre=+/usr/bin/chgrp mysqlconsole /run/java-runner
+ExecStart=/usr/bin/node src/server.js
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+# The loaded compiler (about 180 MB), up to 4 running programs (about 40 MB
+# each) and Node itself.
+MemoryMax=700M
+TasksMax=600
+
+# Hardening. Not used here, because bubblewrap needs them: RestrictNamespaces
+# (the sandbox is made of namespaces), ProtectKernelTunables, ProtectProc and
+# ProtectControlGroups (they cover parts of /proc, and the kernel then refuses
+# the sandbox its own /proc).
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelModules=true
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+LockPersonality=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

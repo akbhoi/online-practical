@@ -70,7 +70,7 @@ cat <<EOF
 VM is ready. Next:
   1. Copy the repository to the VM:
        gcloud compute ssh --tunnel-through-iap --zone ${ZONE} ${VM_NAME} --command 'mkdir -p ~/mysql-online'
-       gcloud compute scp --tunnel-through-iap --zone ${ZONE} --recurse ./gateway ./infra ${VM_NAME}:~/mysql-online/
+       gcloud compute scp --tunnel-through-iap --zone ${ZONE} --recurse ./gateway ./java-runner ./infra ${VM_NAME}:~/mysql-online/
   2. SSH in and run the provisioning script:
        gcloud compute ssh --tunnel-through-iap --zone ${ZONE} ${VM_NAME}
        sudo bash ~/mysql-online/infra/vm/provision.sh

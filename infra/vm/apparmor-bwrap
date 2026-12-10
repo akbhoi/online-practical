@@ -1,0 +1,12 @@
+# Lets bubblewrap make the Java runner's sandboxes on Ubuntu 24.04 and later,
+# which stop unprivileged programs from creating user namespaces unless an
+# AppArmor profile allows it (kernel.apparmor_restrict_unprivileged_userns).
+# Installed as /etc/apparmor.d/mysql-console-bwrap by provision.sh.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile mysql-console-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  include if exists <local/mysql-console-bwrap>
+}

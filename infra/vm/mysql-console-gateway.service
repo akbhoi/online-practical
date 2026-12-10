@@ -1,7 +1,8 @@
 [Unit]
 Description=MySQL practice console query gateway
-After=network-online.target mysql.service
-Wants=network-online.target
+After=network-online.target mysql.service java-runner.service
+# The Java runner is wanted, not required: SQL keeps working without it.
+Wants=network-online.target java-runner.service
 Requires=mysql.service
 
 [Service]
