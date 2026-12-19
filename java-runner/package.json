@@ -1,5 +1,5 @@
 {
-  "name": "mysql-online-java-runner",
+  "name": "practical-java-runner",
   "version": "1.0.0",
   "private": true,
   "description": "Compiles and runs students' Java programs in a sandbox. Runs on the VM as its own user; the gateway reaches it over a Unix socket.",

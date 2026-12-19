@@ -1,5 +1,5 @@
 [Unit]
-Description=Check every 5 minutes whether the MySQL console is idle
+Description=Check every 5 minutes whether the Practical console is idle
 
 [Timer]
 OnBootSec=5min

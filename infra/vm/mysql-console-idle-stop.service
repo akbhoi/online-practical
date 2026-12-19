@@ -1,5 +1,5 @@
 [Unit]
-Description=Power the MySQL console VM off when the console is idle
+Description=Power the Practical console VM off when the console is idle
 
 [Service]
 Type=oneshot

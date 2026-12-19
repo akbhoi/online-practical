@@ -1,5 +1,5 @@
 [Unit]
-Description=MySQL practice console Java runner (compiles and runs students' Java in a sandbox)
+Description=Practical console Java runner (compiles and runs students' Java in a sandbox)
 After=network.target
 
 [Service]

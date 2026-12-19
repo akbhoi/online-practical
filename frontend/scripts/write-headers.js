@@ -31,7 +31,9 @@ const csp = [
   // /cdn-cgi/challenge-platform on this origin.
   // Turnstile (the teacher login's human check) loads its script and an
   // iframe from challenges.cloudflare.com.
-  "script-src 'self' https://static.cloudflareinsights.com https://challenges.cloudflare.com",
+  // 'wasm-unsafe-eval' lets the Java auto-formatter compile its parser
+  // (WebAssembly served from this origin); it does not allow eval().
+  "script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com https://challenges.cloudflare.com",
   "frame-src https://challenges.cloudflare.com",
   // CodeMirror injects its own <style> elements.
   "style-src 'self' 'unsafe-inline'",

@@ -1,8 +1,8 @@
 {
-  "name": "mysql-online-gateway",
+  "name": "practical-gateway",
   "version": "1.0.0",
   "private": true,
-  "description": "Query gateway that runs on the MySQL VM. Reached only through a Cloudflare Tunnel.",
+  "description": "Query gateway that runs on the Practical VM. Reached only through a Cloudflare Tunnel.",
   "type": "module",
   "engines": { "node": ">=20" },
   "main": "src/server.js",

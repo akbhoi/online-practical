@@ -1,5 +1,5 @@
 {
-  "name": "mysql-online-worker",
+  "name": "practical-worker",
   "version": "1.0.0",
   "private": true,
   "description": "Cloudflare Worker: student and teacher sessions, forwards requests to the query gateway.",

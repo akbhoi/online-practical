@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provisions the MySQL practice console VM (Ubuntu 24.04 LTS).
+# Provisions the Practical console VM (Ubuntu 24.04 LTS): MySQL 8 and Java.
 # Run as root from the copied repository:  sudo bash ~/mysql-online/infra/vm/provision.sh
 #
 # Safe to run again: it updates the gateway code and configuration, keeps the
