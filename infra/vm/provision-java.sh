@@ -73,4 +73,13 @@ for attempt in $(seq 1 30); do
   sleep 1
 done
 echo "Java runner works: compiled and ran a test program."
+
+hello_py='{"source":"print(\"Hello from Python\", 6 * 7)"}'
+result="$(runuser -u "${APP_USER}" -- curl -sS --max-time 30 --unix-socket "${SOCKET}" \
+  -H 'content-type: application/json' -d "${hello_py}" http://java-runner/python/run 2>&1 || true)"
+if ! grep -q 'Hello from Python 42' <<<"${result}"; then
+  echo "The Java runner did not run a Python test program. Answer: ${result}" >&2
+  exit 1
+fi
+echo "Python works: ran a test program."
 rm -rf "${APP_DIR}/java-runner.old"

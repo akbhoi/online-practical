@@ -1,5 +1,5 @@
-// Turns a Java run into DOM, like a terminal: compiler errors, then what the
-// program printed, then a line on how it ended. Every value is inserted with
+// Turns a Java or Python run into DOM, like a terminal: compiler errors
+// (Java), then what the program printed, then a line on how it ended. Every value is inserted with
 // textContent, never innerHTML.
 
 function el(tag, className, text) {
@@ -13,19 +13,26 @@ function seconds(ms) {
   return `${(Math.max(0, ms ?? 0) / 1000).toFixed(2)} sec`;
 }
 
-// How a run ended, in words a student understands.
-export function endLine(run) {
+// How a run ended, in words a student understands. language: 'java' or
+// 'python'.
+export function endLine(run, language = 'java') {
+  const python = language === 'python';
   switch (run.outcome) {
     case 'ok':
       return { ok: true, text: `Finished (${seconds(run.timeMs)})` };
     case 'timeout':
-      return { ok: false, text: 'Stopped: the program ran too long. Check for a loop that never ends, or a Scanner waiting for input you did not type.' };
+      return {
+        ok: false,
+        text: `Stopped: the program ran too long. Check for a loop that never ends, or ${python ? 'an input()' : 'a Scanner'} waiting for input you did not type.`,
+      };
     case 'cpu-limit':
       return { ok: false, text: 'Stopped: the program used too much processor time. Check for a loop that never ends.' };
     case 'memory-limit':
       return { ok: false, text: 'Stopped: the program ran out of memory.' };
     case 'stack-overflow':
-      return { ok: false, text: 'Stopped: StackOverflowError. A method keeps calling itself without stopping.' };
+      return python
+        ? { ok: false, text: 'Stopped: RecursionError. A function keeps calling itself without stopping.' }
+        : { ok: false, text: 'Stopped: StackOverflowError. A method keeps calling itself without stopping.' };
     case 'output-limit':
       return { ok: false, text: 'Stopped: the program printed too much. Only the start is shown.' };
     default:
@@ -33,9 +40,9 @@ export function endLine(run) {
   }
 }
 
-function header(input) {
+function header(input, prompt = 'java') {
   const line = el('pre', 'echo');
-  line.append(el('span', 'echo-prompt', 'java> '), document.createTextNode('run'));
+  line.append(el('span', 'echo-prompt', `${prompt}> `), document.createTextNode('run'));
   if (input.trim() !== '') {
     const shown = input.length > 200 ? `${input.slice(0, 200)}…` : input;
     line.append(document.createTextNode(`  · input: ${shown.replace(/\n+$/, '').replace(/\n/g, ' ⏎ ')}`));
@@ -57,8 +64,18 @@ export function renderJavaRun(result, input) {
   return block;
 }
 
+// result: the gateway's { run } for a Python program; input: what the
+// student typed in the Input box. Python has no compile step: a syntax error
+// is in the run's stderr, with the line it is on.
+export function renderPythonRun(result, input) {
+  const block = el('article', 'run java-run');
+  block.append(header(input, 'python'));
+  appendRun(block, result.run, 'python');
+  return block;
+}
+
 // What one run printed, then how it ended.
-function appendRun(block, run) {
+function appendRun(block, run, language = 'java') {
   if (run.stdout === '' && run.stderr === '') {
     block.append(el('p', 'note', 'The program printed nothing.'));
   } else {
@@ -70,7 +87,7 @@ function appendRun(block, run) {
     }
     block.append(terminal);
   }
-  const end = endLine(run);
+  const end = endLine(run, language);
   block.append(el('p', end.ok ? 'java-end success' : 'java-end bad', end.text));
 }
 

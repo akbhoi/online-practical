@@ -47,3 +47,7 @@ test('code that does not parse is left as typed', async () => {
   assert.equal(await formatCode('java', 'public class Main { void x( {'), null);
   assert.equal(await formatCode('sql', '   '), null);
 });
+
+test('Python runs exactly as typed', async () => {
+  assert.equal(await formatCode('python', 'x=5\nif x>3:\n  print( x )'), null);
+});

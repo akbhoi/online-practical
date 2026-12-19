@@ -1,5 +1,6 @@
 import { defaultKeymap, history as undoHistory, historyKeymap, indentWithTab, insertNewlineAndIndent } from '@codemirror/commands';
 import { java } from '@codemirror/lang-java';
+import { python } from '@codemirror/lang-python';
 import { MySQL, sql } from '@codemirror/lang-sql';
 import {
   bracketMatching,
@@ -99,8 +100,9 @@ const dedentClosingBracket = EditorView.inputHandler.of((view, from, to, text) =
   return true;
 });
 
-// What differs between the SQL box and the Java box. Java's own grammar
-// knows where every line should be indented, so Enter simply uses it.
+// What differs between the SQL, Java and Python boxes. Java's and Python's
+// own grammars know where every line should be indented (Python: a step
+// deeper after a line ending in ':'), so Enter simply uses them.
 const LANGUAGES = {
   sql: {
     extensions: () => [dedentClosingBracket, sql({ dialect: MySQL }), indentUnit.of('  ')],
@@ -114,9 +116,15 @@ const LANGUAGES = {
     label: 'Java program',
     placeholder: 'Type a Java program with a main method',
   },
+  python: {
+    extensions: () => [python(), indentUnit.of('    ')],
+    newline: insertNewlineAndIndent,
+    label: 'Python program',
+    placeholder: 'Type a Python program, e.g. print("Hello")',
+  },
 };
 
-// Creates a code input. language is 'sql' or 'java'. Running (Ctrl+Enter,
+// Creates a code input. language is 'sql', 'java' or 'python'. Running (Ctrl+Enter,
 // or getFormattedText from a Run button) first tidies the code in the box;
 // onRun then receives the full, tidied text; history is an object with previous(current) / next(current)
 // that returns text or null. Enter always starts a new line, indented; Tab

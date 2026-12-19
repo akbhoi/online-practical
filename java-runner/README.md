@@ -35,6 +35,12 @@ check worksheet answers, so a program stuck in a loop costs one time limit.
   `runs`.
 * `outcome` is `ok`, `error` (exception or non-zero exit), `timeout`,
   `cpu-limit`, `memory-limit`, `stack-overflow`, `output-limit` or `skipped`.
+* `POST /python/run` takes the same body for a **Python** program and answers
+  `{ "runs": [...] }` with the same run fields. Python has no compile step: a
+  syntax error is a run with outcome `error` and Python's own message in
+  `stderr`. A `RecursionError` is `stack-overflow` and a `MemoryError` is
+  `memory-limit`. Each run is a fresh `python3 -I -u` in the same sandbox and
+  the same queue as Java; with no Python on the server it answers 501.
 * `GET /health` answers `{ "ok": true }`. A full queue answers 503.
 
 ## Sandbox
@@ -66,6 +72,8 @@ too long or the compiler dies, that one compile fails and it is restarted.
 | `JAVA_RUNNER_WORK_DIR` | `/var/lib/java-runner/work` | Scratch folder for sources and classes (must exist) |
 | `JAVA_HOME` | JDK 21 under `/usr/lib/jvm` | JDK to compile and run with; must be under `/usr` |
 | `JAVA_RUNNER_TIMEZONE` | `Asia/Kolkata` | Time zone programs see |
+| `PYTHON_PATH` | `/usr/bin/python3` (followed through links) | Python to run programs with; must be under `/usr` |
+| `PYTHON_RUN_ADDRESS_SPACE_MB` | 512 | Address space per Python run (CPU, time and output limits are the Java ones) |
 | `JAVA_RUN_TIMEOUT_MS` | 10000 | Wall-clock limit per run |
 | `JAVA_RUN_CPU_SECONDS` | 5 | CPU-time limit per run |
 | `JAVA_RUN_HEAP_MB` | 64 | Java heap per run |
