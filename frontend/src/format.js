@@ -59,7 +59,8 @@ export function compactSql(formatted) {
       const end = formatted.indexOf('*/', i + 2);
       take(end === -1 ? formatted.length : end + 2);
     } else if (/\s/.test(ch)) {
-      const end = i + /^\s+/.exec(formatted.slice(i))[0].length;
+      let end = i + 1;
+      while (end < formatted.length && /\s/.test(formatted[end])) end += 1;
       raw += formatted.slice(i, end);
       // No space just inside brackets: "t (id int)", not "t ( id int )".
       if (!flat.endsWith('(') && formatted[end] !== ')') flat += ' ';
