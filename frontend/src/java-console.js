@@ -176,13 +176,13 @@ function start(me) {
   });
 }
 
-runButton.addEventListener('click', () => editor && run(editor.getText()));
-checkButton.addEventListener('click', check);
+runButton.addEventListener('click', () => editor?.getFormattedText().then(run));
+checkButton.addEventListener('click', () => editor?.getFormattedText().then(check));
 // Ctrl+Enter in the Input box runs the program too.
 input.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && editor) {
     event.preventDefault();
-    run(editor.getText());
+    editor.getFormattedText().then(run);
   }
 });
 document.getElementById('clear').addEventListener('click', () => {

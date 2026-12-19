@@ -1,11 +1,25 @@
-# mysql-online
+# Practical
 
-A web-based MySQL practice console for CBSE Class XI/XII students. It replaces
-the MySQL terminal in practical sessions with a page that has a syntax-coloured
-SQL box, results shown as tables, errors in red, and the same wording as the
-`mysql` client ("Query OK, 1 row affected", "3 rows in set"). Every student
-works in their own real MySQL 8 database, so the syntax and behaviour match
-the syllabus exactly.
+A web-based practical console for CBSE Class XI/XII Computer Science and
+Informatics Practices students, covering **SQL (MySQL)** and **Java**.
+
+* **SQL** replaces the MySQL terminal in practical sessions with a page that
+  has a syntax-coloured SQL box, results shown as tables, errors in red, and
+  the same wording as the `mysql` client ("Query OK, 1 row affected", "3 rows
+  in set"). Every student works in their own real MySQL 8 database, so the
+  syntax and behaviour match the syllabus exactly.
+* **Java** gives each student a Java box with an Input box for `Scanner`:
+  programs are compiled and run on the lab server in a sandbox, with javac's
+  own errors.
+
+Code is tidied automatically every time it runs: SQL with
+[sql-formatter](https://github.com/sql-formatter-org/sql-formatter) (a
+statement that fits on one line stays on one line), Java with
+[Prettier](https://prettier.io) and
+[prettier-plugin-java](https://github.com/jhipster/prettier-java) (4-space
+indent). Only spacing and line breaks change, never keyword or name case, and
+code with a syntax error runs exactly as typed so MySQL or javac can report
+it. Ctrl+Z undoes the formatting.
 
 ![Student console](docs/screenshots/console.png)
 
@@ -199,7 +213,7 @@ rate limited, so it needs no slow hash and works while the VM is off.
 
 | Path | What it is |
 | --- | --- |
-| [`frontend/`](frontend) | Student console (`index.html`) and teacher page (`teacher.html`); Vite + CodeMirror 6 |
+| [`frontend/`](frontend) | Student SQL page (`index.html`), Java page (`java.html`) and teacher page (`teacher.html`); Vite + CodeMirror 6 |
 | [`worker/`](worker) | Cloudflare Worker: sessions, origin checks, signs requests to the gateway, live updates (`LiveHub` Durable Object) |
 | [`gateway/`](gateway) | Node.js query gateway that runs on the VM; tests against a real MySQL |
 | [`java-runner/`](java-runner) | Compiles and runs students' Java programs in a sandbox, for the Java mode |
@@ -208,6 +222,11 @@ rate limited, so it needs no slow hash and works while the VM is off.
 | [`infra/vm/provision.sh`](infra/vm/provision.sh) | Installs and configures MySQL, the gateway and `cloudflared` on the VM |
 | [`infra/vm/mysql-console.cnf`](infra/vm/mysql-console.cnf) | MySQL server settings |
 | [`docs/SETUP.md`](docs/SETUP.md) | Step-by-step setup, costs and operations |
+
+The names of deployed resources still start with `mysql-console` (the
+Worker `mysql-console-api`, the VM, the systemd units, `/etc/mysql-console`,
+the Cloudflare Access apps and the API hostnames), so an existing install
+keeps working after an update.
 
 ## Development
 

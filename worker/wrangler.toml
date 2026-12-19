@@ -1,4 +1,4 @@
-# Cloudflare Worker for the MySQL practice console.
+# Cloudflare Worker for the Practical console (SQL and Java).
 # Deploy: npx wrangler deploy   (see docs/SETUP.md, step 5)
 name = "mysql-console-api"
 main = "src/index.ts"

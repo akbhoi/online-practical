@@ -412,7 +412,7 @@ document.getElementById('name-form').addEventListener('submit', async (event) =>
   }
 });
 
-runButton.addEventListener('click', () => editor && runSql(editor.getText()));
+runButton.addEventListener('click', () => editor?.getFormattedText().then(runSql));
 databaseSelect.addEventListener('change', () => {
   currentDatabase = databaseSelect.value || null;
   showDatabase(currentDatabase);

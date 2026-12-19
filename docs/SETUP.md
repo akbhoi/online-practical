@@ -1,4 +1,4 @@
-# Setting up the MySQL practice console
+# Setting up Practical
 
 This guide takes you from nothing to a working console. Allow about an hour the
 first time. Commands that start with `$` run on your own computer (or GCP Cloud

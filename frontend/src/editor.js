@@ -16,6 +16,7 @@ import {
 import { countColumn, EditorSelection, EditorState, Prec } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import { formatCode } from './format.js';
 
 // GitHub's colour scheme (Primer): red keywords and primitive types, dark
 // blue strings, blue numbers and constants, purple method names, orange
@@ -115,8 +116,9 @@ const LANGUAGES = {
   },
 };
 
-// Creates a code input. language is 'sql' or 'java'. onRun receives the
-// full text; history is an object with previous(current) / next(current)
+// Creates a code input. language is 'sql' or 'java'. Running (Ctrl+Enter,
+// or getFormattedText from a Run button) first tidies the code in the box;
+// onRun then receives the full, tidied text; history is an object with previous(current) / next(current)
 // that returns text or null. Enter always starts a new line, indented; Tab
 // and Shift+Tab indent and unindent; Ctrl+Enter, or Cmd+Enter on a
 // Mac, runs everything in the box.
@@ -130,8 +132,24 @@ export function createEditor(
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
   };
 
-  const run = (view) => {
-    onRun(view.state.doc.toString());
+  // Formats the code in the box (one undo step) and resolves to the text
+  // to run. Code the formatter cannot parse is left as typed, and so is
+  // anything typed while the formatter was loading.
+  const getFormattedText = async () => {
+    const text = view.state.doc.toString();
+    const formatted = await formatCode(language, text);
+    if (formatted !== null && formatted !== text && view.state.doc.toString() === text) {
+      view.dispatch({
+        changes: { from: 0, to: text.length, insert: formatted },
+        selection: { anchor: formatted.length },
+        userEvent: 'format',
+      });
+    }
+    return view.state.doc.toString();
+  };
+
+  const run = () => {
+    getFormattedText().then(onRun);
     return true;
   };
 
@@ -192,6 +210,7 @@ export function createEditor(
   return {
     view,
     getText: () => view.state.doc.toString(),
+    getFormattedText,
     setText: (text) => setText(view, text),
     focus: () => view.focus(),
   };

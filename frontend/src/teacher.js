@@ -695,7 +695,7 @@ $('save-settings').addEventListener('click', saveSettings);
 $('import').addEventListener('click', importCsv);
 $('refresh').addEventListener('click', loadStudents);
 $('refresh-practicals').addEventListener('click', loadPracticals);
-$('run').addEventListener('click', () => editor && runSql(editor.getText()));
+$('run').addEventListener('click', () => editor?.getFormattedText().then(runSql));
 $('clear').addEventListener('click', () => {
   $('output').replaceChildren();
   editor?.focus();

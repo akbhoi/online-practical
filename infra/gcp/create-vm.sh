@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Creates the GCP VM for the MySQL practice console.
+# Creates the GCP VM for the Practical console (MySQL and Java).
 # Run from Cloud Shell or any machine with gcloud logged in:
 #   PROJECT_ID=my-project ./infra/gcp/create-vm.sh
 #
