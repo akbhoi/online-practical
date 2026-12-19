@@ -12,7 +12,7 @@ import mysql from 'mysql2/promise';
 
 async function columnInfo(pool, database, table, column) {
   const [rows] = await pool.query(
-    `SELECT IS_NULLABLE AS nullable FROM information_schema.COLUMNS
+    `SELECT IS_NULLABLE AS nullable, COLUMN_TYPE AS type FROM information_schema.COLUMNS
       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
     [database, table, column],
   );
@@ -160,14 +160,19 @@ async function migrateQuestions(pool, database, logger) {
   }
 }
 
-// Java runs go into the same history as queries, marked by language.
+// Java and Python runs go into the same history as queries, marked by
+// language.
 async function migrateQueryLog(pool, database, logger) {
-  if (!(await columnInfo(pool, database, 'query_log', 'language'))) {
-    logger.log('Migrating query history: adding Java runs');
-    await pool.query(
-      `ALTER TABLE ${mysql.escapeId(database)}.query_log ADD COLUMN language ENUM('sql', 'java') NOT NULL DEFAULT 'sql'
-         COMMENT 'java: sql_text holds a Java program' AFTER ran_at`,
-    );
+  const table = `${mysql.escapeId(database)}.query_log`;
+  const definition = `ENUM('sql', 'java', 'python') NOT NULL DEFAULT 'sql'
+         COMMENT 'java, python: sql_text holds a program'`;
+  const language = await columnInfo(pool, database, 'query_log', 'language');
+  if (!language) {
+    logger.log('Migrating query history: adding Java and Python runs');
+    await pool.query(`ALTER TABLE ${table} ADD COLUMN language ${definition} AFTER ran_at`);
+  } else if (!String(language.type).includes("'python'")) {
+    logger.log('Migrating query history: adding Python runs');
+    await pool.query(`ALTER TABLE ${table} MODIFY language ${definition}`);
   }
 }
 

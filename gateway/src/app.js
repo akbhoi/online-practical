@@ -4,7 +4,7 @@ import { createActivityRecorder } from './activity.js';
 import { createAdminPool, ensureAdminSchema } from './admin-db.js';
 import { AnswerRunner } from './answer-runner.js';
 import { parseStudentCsv } from './csv.js';
-import { createJavaClient, javaRunProblem } from './java-client.js';
+import { createJavaClient, javaRunProblem, pythonRunProblem } from './java-client.js';
 import { normalizeDatabaseChoice, normalizeRoll, normalizeUsername, ValidationError } from './identity.js';
 import { migrateAdminDatabase } from './migrations.js';
 import { dummyHash, verifyPassword } from './passwords.js';
@@ -218,6 +218,25 @@ export async function createGateway(config, { logger = console } = {}) {
       const problem = javaRunProblem(response);
       await progress.logRun({ student, sql: source, language: 'java', problem });
       return response.compile.ok ? { compile: response.compile, run: response.runs[0] } : { compile: response.compile };
+    },
+
+    // Free practice in Python, like Java above: the program runs on the
+    // input the student typed. There are no Python practicals, so a running
+    // practical (not paused) closes it.
+    async 'student/python/run'(body) {
+      const student = await requireStudent(body);
+      limitStudent(student.studentId);
+      const source = requireString(body, 'source');
+      if (source.trim() === '') throw new ValidationError('Type a program first');
+      const input = body.input === undefined ? '' : requireString(body, 'input');
+      const practical = await progress.runningSessionFor(student.classId);
+      if (practical && !practical.paused) {
+        throw new HttpError(409, 'A practical is running, so Python practice is closed until your teacher ends or pauses it.');
+      }
+      const response = await java.runPython(source, [input]);
+      const run = response.runs[0];
+      await progress.logRun({ student, sql: source, language: 'python', problem: pythonRunProblem(run) });
+      return { run };
     },
 
     async 'student/databases'(body) {

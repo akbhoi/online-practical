@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Python · Practical</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand"><span class="logo" aria-hidden="true">▣</span> Practical</div>
+      <nav class="page-switch" id="page-switch" aria-label="Language" hidden>
+        <a href="/">SQL</a>
+        <a href="/java.html">Java</a>
+        <a href="/python.html" aria-current="page">Python</a>
+      </nav>
+      <div class="who" id="who" hidden>
+        <span id="who-name"></span>
+        <button type="button" class="link" id="logout">Log out</button>
+      </div>
+    </header>
+
+    <main id="console-view" class="console" hidden>
+      <div class="workspace">
+        <section class="editor-panel" aria-label="Python program">
+          <div class="editor-head">
+            <span class="prompt">python&gt;</span>
+            <span class="keys">
+              <kbd class="mod-key">Ctrl</kbd>+<kbd>Enter</kbd> runs · <kbd>Tab</kbd> indents ·
+              <kbd>↑</kbd>/<kbd>↓</kbd> history
+            </span>
+          </div>
+          <div id="editor" class="editor"></div>
+          <div class="java-input">
+            <label for="python-input">Input <span class="muted small">what your program reads with input(), one value per line</span></label>
+            <textarea id="python-input" rows="3" spellcheck="false" autocapitalize="off" placeholder="e.g. 5"></textarea>
+          </div>
+          <div class="editor-actions">
+            <button type="button" class="primary" id="run">Run <span class="shortcut"><span class="mod-key">Ctrl</span>+Enter</span></button>
+            <button type="button" class="ghost" id="clear">Clear output</button>
+          </div>
+        </section>
+        <section class="output" id="output" aria-label="Output" aria-live="polite"></section>
+      </div>
+    </main>
+
+    <main id="loading-view" class="center"><p class="muted">Loading…</p></main>
+    <script type="module" src="/src/python-console.js"></script>
+  </body>
+</html>

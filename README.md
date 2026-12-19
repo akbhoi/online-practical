@@ -157,6 +157,17 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   Java tab answers that Java is not available.
 
   ![Java mode](docs/screenshots/java-console.png)
+* **Python practice.** A third page, `/python.html`, reached from the same
+  switch (now **SQL | Java | Python**). Students write a Python program, type
+  what it reads with `input()` in the Input box and press Run; they see what
+  it printed or Python's own error message. The [Java runner](java-runner/README.md)
+  runs it too (`POST /python/run`): a fresh `python3` per run in the same
+  sandbox, with the same limits and queue as Java. Python is run exactly as
+  typed (no auto-format, since indentation is part of the program). Runs go
+  into the history marked *Python*. There are no Python practicals yet, so
+  the page is closed while a practical runs and opens again when it is paused.
+
+  ![Python mode](docs/screenshots/python-console.png)
 * **Java worksheets.** A worksheet question can be *Students write a Java
   program*. The teacher writes a program that answers it, exactly 4 test
   inputs, optional starter code (what the student's Java box starts with),

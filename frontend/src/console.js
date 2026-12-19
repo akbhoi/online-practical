@@ -15,9 +15,10 @@ const views = {
 };
 const who = document.getElementById('who');
 const pageSwitch = document.getElementById('page-switch');
-// Set when the Java page sent the student here to log in: they go back
-// there once they are in.
-const returnToJava = new URLSearchParams(window.location.search).get('next') === 'java';
+// Set when the Java or Python page sent the student here to log in: they go
+// back there once they are in.
+const RETURN_PAGES = { java: '/java.html', python: '/python.html' };
+const returnTo = RETURN_PAGES[new URLSearchParams(window.location.search).get('next')] ?? null;
 // While a practical runs (not paused) the SQL | Java switch is hidden, so
 // students stay on the practical.
 let practicalRunning = false;
@@ -126,8 +127,8 @@ async function loadDatabases({ quiet = false } = {}) {
 
 // A student with no name on file types it once before the console opens.
 function startSession(me) {
-  if (me.name && returnToJava) {
-    window.location.replace('/java.html');
+  if (me.name && returnTo) {
+    window.location.replace(returnTo);
     return;
   }
   if (me.name) {

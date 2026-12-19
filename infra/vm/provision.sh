@@ -43,7 +43,7 @@ log "Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q ca-certificates curl gnupg openssl mysql-server unattended-upgrades \
-  openjdk-21-jdk-headless bubblewrap
+  openjdk-21-jdk-headless bubblewrap python3
 
 if ! swapon --show | grep -q '/swapfile'; then
   log "Adding a 1 GB swap file (the e2-small has only 2 GB of RAM)"

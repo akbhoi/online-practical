@@ -790,14 +790,14 @@ export class ProgressStore {
   // Records one run from the console. Never throws: a failed history write
   // must not fail the student's query, so it is logged instead.
   // Records a run in the query history. An SQL run passes the gateway's
-  // response; a Java run passes language 'java', its source as sql and
-  // problem: why it failed, or null.
+  // response; a Java or Python run passes language 'java' or 'python', its
+  // source as sql and problem: why it failed, or null.
   async logRun({ student, sql, database = null, response, questionId = null, language = 'sql', problem = null }) {
     const { studentId } = student;
     try {
       let statements;
       let errorMessage;
-      if (language === 'java') {
+      if (language === 'java' || language === 'python') {
         statements = 1;
         errorMessage = problem;
       } else {

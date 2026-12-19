@@ -1,6 +1,7 @@
 // Talks to the Java runner (java-runner/) over its Unix socket. The runner
-// compiles and runs students' Java programs in a sandbox; the gateway only
-// checks who is asking, passes the program on and records the run.
+// compiles and runs students' Java programs, and runs their Python programs,
+// in a sandbox; the gateway only checks who is asking, passes the program on
+// and records the run.
 
 import http from 'node:http';
 
@@ -21,6 +22,7 @@ export class JavaRunnerError extends Error {
 }
 
 const UNAVAILABLE = 'Java is not available on the lab server right now. Tell your teacher.';
+const PYTHON_UNAVAILABLE = 'Python is not available on the lab server right now. Tell your teacher.';
 
 function post(socketPath, path, payload) {
   return new Promise((resolve, reject) => {
@@ -111,7 +113,43 @@ export function createJavaClient({ socketPath, logger = console }) {
       }
       return body;
     },
+
+    // Runs a Python program on each input. Resolves with the runner's
+    // { runs }: one run per input; a syntax error is a run with outcome
+    // 'error'.
+    async runPython(source, inputs, { stopAfterFailure = false } = {}) {
+      if (!socketPath) throw new JavaRunnerError(424, PYTHON_UNAVAILABLE);
+      let response;
+      try {
+        response = await post(socketPath, '/python/run', { source, inputs, stopAfterFailure });
+      } catch (error) {
+        logger.error('Python run request failed', error);
+        throw new JavaRunnerError(424, PYTHON_UNAVAILABLE);
+      }
+      const { status, body } = response;
+      if (status === 400) throw new JavaRunnerError(400, String(body?.error ?? 'The program could not be run'));
+      if (status === 501) throw new JavaRunnerError(424, PYTHON_UNAVAILABLE);
+      if (status === 503) throw new JavaRunnerError(429, 'Too many programs are running. Try again in a few seconds.', 5);
+      const runs = body?.runs;
+      if (status !== 200 || !Array.isArray(runs) || runs.length !== inputs.length || !runs.every(isRun)) {
+        logger.error(`Python run answered ${status}: ${JSON.stringify(body).slice(0, 500)}`);
+        throw new JavaRunnerError(502, 'Running Python failed. Try again; tell your teacher if it keeps happening.');
+      }
+      return body;
+    },
   };
+}
+
+// One line for the query history: why a Python run did not succeed, or
+// null. Python's last line names what went wrong, e.g.
+// "ZeroDivisionError: division by zero" or "SyntaxError: invalid syntax".
+export function pythonRunProblem(run) {
+  if (run.outcome === 'error') {
+    const last = run.stderr.trimEnd().split('\n').pop()?.trim();
+    return last || `Exited with code ${run.exitCode}`;
+  }
+  if (run.outcome === 'stack-overflow') return 'Stopped: RecursionError';
+  return runProblem(run);
 }
 
 // One line for the query history: why a run did not succeed, or null.

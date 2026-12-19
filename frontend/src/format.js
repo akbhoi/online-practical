@@ -95,10 +95,14 @@ async function formatJava(text) {
 }
 
 const FORMATTERS = { sql: formatSql, java: formatJava };
+// Python is run as typed: its indentation is part of the program, so there
+// is nothing safe to tidy without a full Python formatter.
+const UNFORMATTED = new Set(['python']);
 
 // Resolves to the formatted text, or to null when the text cannot be
 // formatted (the caller then runs it unchanged).
 export async function formatCode(language, text) {
+  if (UNFORMATTED.has(language)) return null;
   const formatter = FORMATTERS[language];
   if (!formatter) throw new Error(`No formatter for language: ${language}`);
   if (text.trim() === '') return null;

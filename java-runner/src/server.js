@@ -1,7 +1,8 @@
 // HTTP over a Unix socket. Only the gateway can reach it: the socket is in a
 // folder that only the runner's user and the gateway's group can open.
 //
-//   POST /run     { "source": "...", "inputs": ["5\n", ...] }
+//   POST /run          { "source": "...", "inputs": ["5\n", ...] }  (Java)
+//   POST /python/run   the same, for a Python program
 //   GET  /health  { "ok": true }
 
 import { chmod, rm } from 'node:fs/promises';
@@ -9,7 +10,7 @@ import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { Compiler } from './compiler.js';
 import { loadConfig } from './config.js';
-import { BusyError, RequestError, Runner } from './runner.js';
+import { BusyError, RequestError, Runner, UnavailableError } from './runner.js';
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -48,11 +49,12 @@ export function createHandler(runner, { log = console } = {}) {
     try {
       if (req.method === 'GET' && req.url === '/health') {
         send(res, 200, { ok: true });
-      } else if (req.method === 'POST' && req.url === '/run') {
+      } else if (req.method === 'POST' && (req.url === '/run' || req.url === '/python/run')) {
         if (!/^application\/json\b/.test(req.headers['content-type'] ?? '')) {
           throw new RequestError('The request must be JSON');
         }
-        send(res, 200, await runner.run(await readJson(req)));
+        const body = await readJson(req);
+        send(res, 200, req.url === '/run' ? await runner.run(body) : await runner.runPython(body));
       } else {
         send(res, 404, { error: 'Not found' });
       }
@@ -60,7 +62,9 @@ export function createHandler(runner, { log = console } = {}) {
       if (error instanceof RequestError) {
         send(res, 400, { error: error.message });
       } else if (error instanceof BusyError) {
-        send(res, 503, { error: 'The Java runner is busy. Try again in a few seconds.' });
+        send(res, 503, { error: 'The runner is busy. Try again in a few seconds.' });
+      } else if (error instanceof UnavailableError) {
+        send(res, 501, { error: error.message });
       } else {
         log.error('Run failed:', error);
         if (!res.headersSent) send(res, 500, { error: 'The Java runner failed' });
@@ -95,6 +99,7 @@ async function main() {
   const config = loadConfig();
   const service = await startServer(config);
   console.log(`Java runner listening on ${config.socketPath}`);
+  console.log(config.pythonPath ? `Python programs run with ${config.pythonPath}` : 'No Python found: Python runs are refused');
   let stopping = false;
   const stop = async (signal) => {
     if (stopping) return;

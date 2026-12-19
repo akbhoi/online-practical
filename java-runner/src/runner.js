@@ -1,5 +1,6 @@
-// Compiles a student's program once and runs it on each input, each run in a
-// fresh sandboxed JVM. Runs wait in a queue so the VM is never asked to run
+// Compiles a student's Java program once and runs it on each input, each run
+// in a fresh sandboxed JVM; runs a Python program on each input, each run in
+// a fresh sandboxed interpreter. Runs wait in a queue so the VM is never asked to run
 // more JVMs at once than it has room for.
 
 import { randomBytes } from 'node:crypto';
@@ -15,8 +16,13 @@ const JAVA_CLASS_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const SIGXCPU = 24;
 const SIGKILL = 9;
 
+const SANDBOX_PYTHON_DIR = '/app';
+const PYTHON_FILE = 'main.py';
+
 export class RequestError extends Error {}
 export class BusyError extends Error {}
+// Python runs were asked for, but the VM has no Python interpreter.
+export class UnavailableError extends Error {}
 
 export class Semaphore {
   constructor(size, { maxQueued, waitMs }) {
@@ -100,6 +106,18 @@ function outcomeOf(result) {
   return result.exitCode === 0 ? 'ok' : 'error';
 }
 
+// The last line Python prints for an uncaught exception names it, e.g.
+// "ZeroDivisionError: division by zero".
+function pythonOutcomeOf(result) {
+  if (result.timedOut) return 'timeout';
+  if (result.outputLimited) return 'output-limit';
+  if (result.exitCode === 128 + SIGXCPU || result.exitCode === 128 + SIGKILL) return 'cpu-limit';
+  const lastLine = result.stderr.trimEnd().split('\n').pop() ?? '';
+  if (/^RecursionError\b/.test(lastLine)) return 'stack-overflow';
+  if (/^MemoryError\b/.test(lastLine)) return 'memory-limit';
+  return result.exitCode === 0 ? 'ok' : 'error';
+}
+
 function compileMessage(compiled, errors) {
   switch (compiled.status) {
     case 'error':
@@ -163,6 +181,66 @@ export class Runner {
       return { compile: { ok: true, errors: '', mainClass: compiled.mainClass }, runs };
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  // Runs a Python program on each input, each run a fresh interpreter in a
+  // sandbox. Python has no compile step: a syntax error is a run that ends
+  // with outcome 'error' and Python's own message. Returns { runs: [...] }.
+  async runPython(body) {
+    const { source, inputs, stopAfterFailure } = validateRequest(body, this.config.limits);
+    if (!this.config.pythonPath) throw new UnavailableError('Python is not installed on this server');
+    const dir = path.join(this.config.workDir, `r-${randomBytes(12).toString('hex')}`);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    try {
+      await writeFile(path.join(dir, PYTHON_FILE), source, { encoding: 'utf8', mode: 0o600 });
+      const runs = [];
+      for (const input of inputs) {
+        if (stopAfterFailure && runs.some((r) => r.outcome !== 'ok')) {
+          runs.push({ stdout: '', stderr: '', exitCode: null, outcome: 'skipped', timeMs: 0 });
+          continue;
+        }
+        runs.push(await this.#runPythonOnce(dir, input));
+      }
+      return { runs };
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  async #runPythonOnce(dir, stdin) {
+    const limits = this.config.limits;
+    await this.slots.acquire();
+    try {
+      const result = await runSandboxed(this.config, {
+        binds: [{ from: dir, to: SANDBOX_PYTHON_DIR, writable: false }],
+        command: [
+          this.config.pythonPath,
+          // Isolated: no user site-packages, no PYTHON* variables, and the
+          // script's folder is not put first on the import path.
+          '-I',
+          // Unbuffered, so a program stopped by a limit still shows what it
+          // printed; no .pyc files; UTF-8 whatever the locale.
+          '-u',
+          '-B',
+          '-X', 'utf8',
+          path.posix.join(SANDBOX_PYTHON_DIR, PYTHON_FILE),
+        ],
+        stdin,
+        cpuSeconds: limits.runCpuSeconds,
+        addressSpaceBytes: limits.pythonAddressSpaceMb * 1024 * 1024,
+        timeoutMs: limits.runTimeoutMs,
+        maxOutputBytes: limits.maxOutputBytes,
+      });
+      return {
+        stdout: result.stdout,
+        stderr: result.stderr,
+        exitCode: result.timedOut || result.outputLimited ? null : result.exitCode,
+        outcome: pythonOutcomeOf(result),
+        timeMs: result.timeMs,
+      };
+    } finally {
+      this.slots.release();
     }
   }
 
