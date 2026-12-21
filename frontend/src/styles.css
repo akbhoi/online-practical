@@ -212,6 +212,11 @@ kbd { border: 1px solid var(--border-strong); border-bottom-width: 2px; border-r
 }
 button.db-chip:hover:not(:disabled) { border-color: var(--accent); }
 
+/* Site footer: credit link on every page */
+.site-footer { padding: 24px 16px 32px; text-align: center; font-size: 13px; color: var(--muted); }
+.site-footer a { color: var(--accent); text-decoration: none; font-weight: 600; }
+.site-footer a:hover { text-decoration: underline; }
+
 /* Layout pieces */
 .center { display: flex; justify-content: center; padding: 64px 16px; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px 24px; box-shadow: var(--shadow); }
