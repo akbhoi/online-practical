@@ -1,7 +1,8 @@
 # Practical
 
 A web-based practical console for CBSE Class XI/XII Computer Science and
-Informatics Practices students, covering **SQL (MySQL)** and **Java**.
+Informatics Practices students, covering **SQL (MySQL)**, **Java** and
+**Python**.
 
 * **SQL** replaces the MySQL terminal in practical sessions with a page that
   has a syntax-coloured SQL box, results shown as tables, errors in red, and
@@ -11,8 +12,11 @@ Informatics Practices students, covering **SQL (MySQL)** and **Java**.
 * **Java** gives each student a Java box with an Input box for `Scanner`:
   programs are compiled and run on the lab server in a sandbox, with javac's
   own errors.
+* **Python** works like Java: a Python box with an Input box for `input()`,
+  run on the lab server in the same sandbox, with Python's own error
+  messages.
 
-Code is tidied automatically every time it runs: SQL with
+SQL and Java code is tidied automatically every time it runs: SQL with
 [sql-formatter](https://github.com/sql-formatter-org/sql-formatter) (a
 statement that fits on one line stays on one line), Java with
 [Prettier](https://prettier.io) and
@@ -35,6 +39,7 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
                      ▼
               Cloudflare Tunnel ──outbound only──▶ GCP e2-small VM, asia-south1
                                                    ├─ query gateway (Node.js, 127.0.0.1:8080)
+                                                   ├─ Java runner (Java and Python, Unix socket only)
                                                    └─ MySQL 8 (Unix socket only, no TCP port)
 ```
 
@@ -42,7 +47,9 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   only the teacher can change either. The gateway checks the
   password (scrypt hash) and the Worker issues a signed, HttpOnly session
   cookie. The **teacher password** is a Worker secret checked by the Worker,
-  so the teacher can log in and power the VM on while it is off.
+  so the teacher can log in and power the VM on while it is off. The teacher
+  login is protected by a Cloudflare Turnstile check and limited to 5 tries a
+  minute per IP address.
 * **Each student has their own MySQL user (`stu_<id>`) and database
   (`s_<id>`)**, where `<id>` is their username when the account was made; it
   stays the same if the teacher later renames them. The gateway runs a
@@ -51,7 +58,9 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   can also create extra databases named `s_<id>_<anything>`, so
   `CREATE DATABASE` lessons work.
 * **Classes.** Each student belongs to a class (or none), and a practical is
-  started for one class, so several classes can run practicals at once.
+  started for one class, so several classes can run practicals at once. The
+  class comes from the student CSV (a `class` column) or from **Edit** in the
+  student list, and the teacher page can show one class at a time.
 * **Practical databases** (`prac_<name>`) are created by the teacher from an
   SQL box on the teacher page. Every student can read them but not change
   them (one wildcard `GRANT SELECT` per student, so databases the teacher adds
@@ -62,9 +71,19 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   gateway watchdog that kills anything else that runs too long), per-account
   MySQL resource limits, a 20 MB storage quota per student, rate limits, and
   at most 500 rows returned per result.
-* **The teacher page** (`/teacher.html`) imports the class from a CSV, resets
-  a student's database (or everyone's) to empty, deletes
-  students, and switches "school network only" on or off.
+* **The teacher page** (`/teacher.html`) has five tabs:
+  * **Practical session**: start, pause, resume and end a practical for a
+    class, and follow it live.
+  * **Worksheets**: write SQL and Java worksheets, or import their questions
+    from a file.
+  * **Students**: add classes, import students from a CSV (username,
+    password, name, class), edit or delete them, and reset a student's database (or a whole
+    class's) to empty.
+  * **Practical databases**: create the `prac_*` databases from an SQL box.
+  * **Settings**: "school network only" and how long history is kept.
+
+  The open tab is kept in the address (`#students`, `#worksheets`, ...), so a
+  reload returns to it.
 * **Progress tracking.** The teacher starts a practical session with a
   worksheet; students pick a question from numbered tiles (green when done),
   see it in large type above their SQL box, and press Run: a SELECT for the
@@ -191,6 +210,19 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   whole class.
 
   ![Java practical](docs/screenshots/java-practical.png)
+* **Lab server power control.** The VM only needs to run during school
+  hours. The teacher page shows the lab server's state (**on**, **starting**,
+  **off**) with a **Power on** / **Power off** button; the Worker starts and
+  stops the VM through the Compute Engine API as a service account that can
+  only read, start and stop that one VM ([`worker/src/power.ts`](worker/src/power.ts)).
+  The VM also powers itself off after 60 minutes with no real activity
+  ([`infra/vm/idle-stop.sh`](infra/vm/idle-stop.sh)), and an optional GCP
+  schedule powers it off every day at 4:30 PM IST. Students see "the lab
+  server is switched off" instead of an error. Without the service account
+  key, the power buttons are hidden. Setup is in
+  [docs/SETUP.md, step 8](docs/SETUP.md#8-power-control-turning-the-vm-on-and-off-from-the-teacher-page).
+* **Light and dark mode.** Every page, the code boxes included (GitHub-style
+  colours), follows the device's light or dark setting.
 * **The browser never talks to MySQL**, and MySQL does not listen on any
   network port. The VM has no inbound ports except SSH through Google IAP.
 
@@ -224,13 +256,13 @@ rate limited, so it needs no slow hash and works while the VM is off.
 
 | Path | What it is |
 | --- | --- |
-| [`frontend/`](frontend) | Student SQL page (`index.html`), Java page (`java.html`) and teacher page (`teacher.html`); Vite + CodeMirror 6 |
-| [`worker/`](worker) | Cloudflare Worker: sessions, origin checks, signs requests to the gateway, live updates (`LiveHub` Durable Object) |
+| [`frontend/`](frontend) | Student SQL page (`index.html`), Java page (`java.html`), Python page (`python.html`) and teacher page (`teacher.html`); Vite + CodeMirror 6 |
+| [`worker/`](worker) | Cloudflare Worker: sessions, origin checks, signs requests to the gateway, live updates (`LiveHub` Durable Object), VM power control |
 | [`gateway/`](gateway) | Node.js query gateway that runs on the VM; tests against a real MySQL |
-| [`java-runner/`](java-runner) | Compiles and runs students' Java programs in a sandbox, for the Java mode |
+| [`java-runner/`](java-runner) | Compiles and runs students' Java programs, and runs their Python programs, in a sandbox |
 | [`docs/examples/prac_school.sql`](docs/examples/prac_school.sql) | Sample practical database (`STUDENT`, `EMP`, `DEPT`) to paste into the teacher page |
 | [`infra/gcp/create-vm.sh`](infra/gcp/create-vm.sh) | Creates the GCP VM, firewall rule and snapshot schedule |
-| [`infra/vm/provision.sh`](infra/vm/provision.sh) | Installs and configures MySQL, the gateway and `cloudflared` on the VM |
+| [`infra/vm/provision.sh`](infra/vm/provision.sh) | Installs and configures MySQL, the gateway, the Java runner (with [`provision-java.sh`](infra/vm/provision-java.sh)), the idle power-off timer and `cloudflared` on the VM |
 | [`infra/vm/mysql-console.cnf`](infra/vm/mysql-console.cnf) | MySQL server settings |
 | [`docs/SETUP.md`](docs/SETUP.md) | Step-by-step setup, costs and operations |
 
@@ -254,6 +286,11 @@ sudo mysql -e "GRANT ALL PRIVILEGES ON \`console\_admin\_test\`.* TO 'console_ga
 # Gateway tests (unit tests plus integration tests against MySQL)
 cd gateway && npm ci
 TEST_MYSQL_ADMIN_PASSWORD=local-dev-password npm test
+
+# Other tests and checks
+cd java-runner && npm ci && npm test   # needs a JDK, python3 and bubblewrap
+cd frontend && npm ci && npm test
+cd worker && npm ci && npm run typecheck
 
 # Run everything locally
 #   gateway on :8080, Worker on :8788, front end on :5173
