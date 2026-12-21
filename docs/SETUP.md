@@ -437,17 +437,18 @@ page usable from home. This rule is all-or-nothing and has to be edited in the
 dashboard whenever the IP changes, which is why the switch on the teacher page
 is the main control; use the WAF rule only if you want both.
 
-## Java practice
+## Java and Python practice
 
 `provision.sh` also installs the **Java runner** (`java-runner/`), which
-compiles and runs students' Java programs for the Java page. It installs JDK
-21 and bubblewrap, creates a `javarunner` user, runs the runner as the
+compiles and runs students' Java programs for the Java page, and runs their
+Python programs for the Python page. It installs JDK 21, `python3` and
+bubblewrap, creates a `javarunner` user, runs the runner as the
 `java-runner` service, and sets `JAVA_RUNNER_SOCKET` in the gateway's
 configuration. Before it finishes, it compiles and runs a test program
 through the runner as the gateway's user. If that fails, the script stops
 and shows the runner's log.
 
-**Adding Java to a VM that is already set up.** Copy the code with
+**Adding Java or Python to a VM that is already set up.** Copy the code with
 `java-runner/` included and run `provision.sh` again. Student data and
 secrets are kept:
 
@@ -461,6 +462,7 @@ Look for these two lines near the end of its output:
 ```
 bubblewrap sandbox works.
 Java runner works: compiled and ran a test program.
+Python works: ran a test program.
 ```
 
 **Ubuntu 24.04 and AppArmor.** Ubuntu 24.04 stops ordinary programs from
@@ -486,11 +488,13 @@ in the GCP console). The runner uses about 300 MB of memory at its peak
 and is capped at 700 MB.
 
 **Limits and logs.** Each program gets 5 s of CPU, 10 s of wall time, a
-64 MB heap and 64 KB of output. While a practical is running, Java runs are
-refused, so students stay on the practical. The limits can be changed in
+64 MB heap and 64 KB of output; a Python run gets the same CPU, wall-time and
+output limits and 512 MB of address space. While a practical is running,
+free-practice Java and Python runs are refused, so students stay on the
+practical. The limits can be changed in
 `/etc/mysql-console/java-runner.env` (the variables are listed in
 `java-runner/README.md`), followed by `sudo systemctl restart java-runner`.
-Logs: `vm$ journalctl -u java-runner -f`. To turn Java off, remove
+Logs: `vm$ journalctl -u java-runner -f`. To turn Java and Python off, remove
 `JAVA_RUNNER_SOCKET` from `/etc/mysql-console/gateway.env` and restart the
 gateway.
 
