@@ -488,7 +488,7 @@ in the GCP console). The runner uses about 300 MB of memory at its peak
 and is capped at 700 MB.
 
 **Limits and logs.** Each program gets 5 s of CPU, 10 s of wall time, a
-64 MB heap and 64 KB of output; a Python run gets the same CPU, time and
+64 MB heap and 64 KB of output; a Python run gets the same CPU, wall-time and
 output limits and 512 MB of address space. While a practical is running,
 free-practice Java and Python runs are refused, so students stay on the
 practical. The limits can be changed in
