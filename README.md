@@ -301,3 +301,7 @@ npm ci && npx wrangler dev --port 8788
 cd frontend && npm ci && VITE_API_BASE=http://localhost:8788 \
   VITE_TURNSTILE_SITE_KEY=1x00000000000000000000AA npm run dev   # Turnstile test key: always passes
 ```
+
+## Author
+
+Built and maintained by [akbhoi.com](https://www.akbhoi.com/).
