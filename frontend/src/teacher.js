@@ -24,6 +24,9 @@ let practicalNames = [];
 // ('' every class, 'none' students without a class, or a class id) and the
 // student open in the editor.
 let classes = [];
+// Students whose data one new season request deletes.
+const SEASON_BATCH = 5;
+let seasonBusy = false;
 let students = [];
 let classFilter = '';
 let editingStudent = null;
@@ -237,6 +240,71 @@ function renderClasses() {
   }
 }
 
+function renderSeasonClasses() {
+  const select = $('season-class');
+  const previous = select.value;
+  select.replaceChildren(option('', 'Choose…'), option('all', `All students (${students.length})`));
+  for (const c of classes) select.append(option(c.id, `${c.name} (${c.students})`));
+  const unassigned = students.filter((s) => s.classId === null).length;
+  if (unassigned > 0) select.append(option('none', `No class (${unassigned})`));
+  if ([...select.options].some((o) => o.value === previous)) select.value = previous;
+  updateSeasonButton();
+}
+
+function updateSeasonButton() {
+  $('season-reset').disabled = seasonBusy || $('season-class').value === '' || $('season-confirm').value.trim() !== 'DELETE';
+}
+
+// Deletes the data of every student of the chosen class, a few at a time so
+// no request runs too long. If it stops half way it can be run again.
+async function resetSeason() {
+  const choice = $('season-class').value;
+  const label = $('season-class').selectedOptions[0].textContent;
+  const inScope = (classId) => choice === 'all' || classId === (choice === 'none' ? null : Number(choice));
+  seasonBusy = true;
+  updateSeasonButton();
+  try {
+    setStatus('season-status', 'Checking…');
+    const current = await guarded('season-status', async () => ({
+      ...(await api('/api/teacher/students')),
+      running: (await api('/api/teacher/sessions')).running,
+    }));
+    if (!current) return;
+    // Checked for the whole choice first, so it does not stop half way.
+    const busy = current.running.find((s) => s.classId === null || inScope(s.classId));
+    if (busy) {
+      setStatus('season-status', `"${busy.title}" is running for ${busy.className ?? 'all classes'}. Stop it first.`, 'bad');
+      return;
+    }
+    const ids = current.students.filter((s) => inScope(s.classId)).map((s) => s.studentId);
+    if (ids.length === 0) {
+      setStatus('season-status', 'There are no students to reset.', 'bad');
+      return;
+    }
+    if (!window.confirm(`Delete all data of ${label}? Tables, answers, marks, history and names are deleted for good. Usernames and passwords stay.`)) {
+      setStatus('season-status', '');
+      return;
+    }
+    for (let done = 0; done < ids.length; done += SEASON_BATCH) {
+      setStatus('season-status', `Deleting… ${done} of ${ids.length} students done. Keep this page open.`);
+      const result = await guarded('season-status', () =>
+        api('/api/teacher/season/reset', { method: 'POST', body: { studentIds: ids.slice(done, done + SEASON_BATCH) } }),
+      );
+      if (!result) {
+        const reason = $('season-status').textContent;
+        setStatus('season-status', `${reason} ${done} of ${ids.length} students were done; press the button again to finish.`, 'bad');
+        return;
+      }
+    }
+    $('season-confirm').value = '';
+    setStatus('season-status', `Ready for the new season: data of ${ids.length} ${ids.length === 1 ? 'student' : 'students'} deleted.`, 'good');
+    await loadStudents({ quiet: true });
+  } finally {
+    seasonBusy = false;
+    updateSeasonButton();
+  }
+}
+
 function renderStudentRows() {
   const body = $('students');
   body.replaceChildren();
@@ -286,6 +354,7 @@ function renderStudents(data, { quiet = false } = {}) {
   renderClassFilter(data.unassigned);
   renderStudentRows();
   progress.classesChanged();
+  renderSeasonClasses();
   if (editingStudent) {
     const fresh = students.find((s) => s.studentId === editingStudent.studentId);
     if (!fresh) closeStudentEditor();
@@ -726,6 +795,9 @@ $('student-class-filter').addEventListener('change', () => {
   renderStudentRows();
 });
 $('class-add').addEventListener('click', addClass);
+$('season-class').addEventListener('change', updateSeasonButton);
+$('season-confirm').addEventListener('input', updateSeasonButton);
+$('season-reset').addEventListener('click', resetSeason);
 $('class-name').addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {
     event.preventDefault();

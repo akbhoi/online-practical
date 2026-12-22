@@ -388,7 +388,7 @@ at every check, so no restart is needed.
    the VM can be powered off in between. A student who closed the tab finds
    their last query for the open SELECT question back in the SQL box. If
    another practical is running for the class, stop that one first.
-   Workspace tables are kept for 30 days after the stop; later than that,
+   Workspace tables are kept for a year after the stop; later than that,
    students get their tables as they were at the start of the question they
    are on.
 6. **Tidying up.** **Delete practical** removes a stopped practical with
@@ -409,6 +409,17 @@ the VM's MySQL, so it costs nothing extra. Each query is stored once, cut to
 days by default) is deleted automatically every 6 hours, and **Delete all
 history now** empties it. Worksheet answers and marks are kept when history
 is deleted. Deleting a student deletes their history and answers.
+
+**New season.** When new students take over last year's logins, open
+**Settings → New season**, choose a class (or all students), type `DELETE` and
+press **Delete student data**. It deletes their tables and databases, answers,
+marks, query history and names, and logs them out. Usernames, passwords and
+classes stay, and each new student is asked for their name at first login.
+Worksheets, practical databases and the list of practicals are kept (old
+practicals are then empty: resume them for the new students or delete them).
+Download any CSV you still need first. Last year's students still know the
+passwords; to change them, import a CSV with the same usernames and new
+passwords.
 
 ## Restricting the console to the school network
 

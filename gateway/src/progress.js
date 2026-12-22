@@ -40,7 +40,7 @@ const MAX_REFERENCE_SQL = 20000;
 const PURGE_BATCH = 5000;
 const PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 // How long the students' workspaces of a stopped practical are kept.
-const WORKSPACE_KEEP_DAYS = 30;
+const WORKSPACE_KEEP_DAYS = 365;
 const CLASS_BUSY = 'A practical is already running for this class. Stop it first.';
 const SESSION_CACHE_MS = 5000;
 const HISTORY_LIMIT = 500;
@@ -316,6 +316,27 @@ export class ProgressStore {
       const [result] = await this.pool.query(`DELETE FROM ${this.t.log} LIMIT ${PURGE_BATCH}`);
       total += result.affectedRows;
       if (result.affectedRows < PURGE_BATCH) return total;
+    }
+  }
+
+  // Refuses while a practical runs for any of these students, whose answers
+  // are about to be deleted.
+  async requireNoPracticalFor(studentIds) {
+    this.sessionCache = null;
+    const running = await this.runningSessions();
+    if (running.length === 0) return;
+    const [rows] = await this.pool.query(`SELECT DISTINCT class_id FROM ${this.t.students} WHERE student_id IN (?)`, [studentIds]);
+    const classIds = new Set(rows.map((r) => r.class_id));
+    const busy = running.find((s) => s.classId === null || classIds.has(s.classId));
+    if (busy) throw new ConflictError(`"${busy.title}" is running for ${busy.className ?? 'all classes'}. Stop it first.`);
+  }
+
+  // Deletes a student's answers, marks and query history.
+  async clearStudent(studentId) {
+    await this.pool.query(`DELETE FROM ${this.t.answers} WHERE student_id = ?`, [studentId]);
+    for (;;) {
+      const [result] = await this.pool.query(`DELETE FROM ${this.t.log} WHERE student_id = ? LIMIT ${PURGE_BATCH}`, [studentId]);
+      if (result.affectedRows < PURGE_BATCH) return;
     }
   }
 

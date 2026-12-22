@@ -304,13 +304,13 @@ describe('questions where students change tables', () => {
     assert.deepEqual(done.body.verdict, { status: 'correct', reason: null });
   });
 
-  it('drops the workspaces a month after stopping, and makes them again on resuming', async () => {
+  it('drops the workspaces a year after stopping, and makes them again on resuming', async () => {
     const mine = `s\\_%\\_p${session.id}\\_q%`;
     assert.ok((await databases(mine)).length >= 3);
     await query(ROLL_A, `CREATE DATABASE s_${ROLL_A}_mine`);
     const before = (await worksheetOf(ROLL_B)).questions.map((x) => x.status);
     await ok('/v1/teacher/session/end', { sessionId: session.id });
-    await pool.query(`UPDATE ${ADMIN_DB}.practical_sessions SET ended_at = NOW() - INTERVAL 31 DAY WHERE session_id = ?`, [session.id]);
+    await pool.query(`UPDATE ${ADMIN_DB}.practical_sessions SET ended_at = NOW() - INTERVAL 366 DAY WHERE session_id = ?`, [session.id]);
     assert.ok((await gateway.progress.purgeWorkspaces()) >= 3);
     assert.deepEqual(await databases(mine), []);
     await ok('/v1/teacher/session/resume', { sessionId: session.id });

@@ -87,6 +87,9 @@ function requireString(body, field) {
   return value;
 }
 
+// Students one new season request may reset.
+const MAX_SEASON_RESET = 10;
+
 export async function createGateway(config, { logger = console } = {}) {
   await ensureAdminSchema(config.mysql);
   const pool = createAdminPool(config.mysql);
@@ -279,6 +282,26 @@ export async function createGateway(config, { logger = console } = {}) {
       if (body.all === true) return { reset: await store.resetAll({ classId: optionalClassId(body) }) };
       await store.reset(await teacherStudentId(body));
       return { reset: 1 };
+    },
+
+    // New season: deletes all data of these students but keeps their
+    // username, password and class. The page sends a few students at a time,
+    // since each can have a year of workspaces to drop.
+    async 'teacher/season/reset'(body) {
+      const { studentIds } = body;
+      if (!Array.isArray(studentIds) || studentIds.length === 0 || studentIds.length > MAX_SEASON_RESET) {
+        throw new ValidationError(`studentIds must list 1 to ${MAX_SEASON_RESET} students`);
+      }
+      const ids = [...new Set(studentIds.map(normalizeRoll))];
+      await progress.requireNoPracticalFor(ids);
+      let reset = 0;
+      for (const id of ids) {
+        if (!(await store.exists(id))) continue; // deleted in the meantime
+        await store.startAfresh(id);
+        await progress.clearStudent(id);
+        reset += 1;
+      }
+      return { reset };
     },
 
     async 'teacher/delete'(body) {

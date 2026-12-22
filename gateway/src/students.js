@@ -576,6 +576,19 @@ export class StudentStore {
     await this.pool.query(`UPDATE ${this.table} SET last_reset_at = NOW() WHERE student_id = ?`, [studentId]);
   }
 
+  // Makes the account ready for a new student with the same username and
+  // password: everyone logged in with it is logged out, the name is cleared
+  // (the new student is asked for theirs) and the databases are emptied.
+  async startAfresh(studentId) {
+    await this.pool.query(
+      `UPDATE ${this.table}
+          SET name = NULL, last_login_at = NULL, credentials_version = credentials_version + 1
+        WHERE student_id = ?`,
+      [studentId],
+    );
+    await this.reset(studentId);
+  }
+
   // Resets every student, or only those of one class (classId null: the
   // students with no class).
   async resetAll({ classId } = {}) {

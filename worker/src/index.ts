@@ -497,6 +497,7 @@ const routes: Record<string, Handler> = {
   },
 
   'POST /api/teacher/reset': teacherRoute('/v1/teacher/reset', ['all', 'classId', 'studentId', 'roll']),
+  'POST /api/teacher/season/reset': teacherRoute('/v1/teacher/season/reset', ['studentIds']),
   'POST /api/teacher/delete': teacherRoute('/v1/teacher/delete', ['studentId', 'roll']),
   'POST /api/teacher/student/update': teacherRoute('/v1/teacher/student/update', ['studentId', 'changes']),
   'GET /api/teacher/classes': teacherRoute('/v1/teacher/classes'),
@@ -596,6 +597,12 @@ const routeHints: Record<string, (source: HintSource) => Hint[]> = {
       ? [{ to: 'students' as const, topics: ['databases', 'worksheet'] }]
       : aboutStudent(body, ['databases', 'worksheet'])),
     { to: 'teacher', topics: ['students', 'progress'] },
+  ],
+  'POST /api/teacher/season/reset': ({ body }) => [
+    ...(Array.isArray(body.studentIds) ? body.studentIds : [])
+      .filter((id): id is string => typeof id === 'string')
+      .map((id) => ({ to: { student: id }, topics: ['profile'] })),
+    { to: 'teacher', topics: ['students', 'progress', 'history'] },
   ],
   'POST /api/teacher/delete': ({ body }) => [
     ...aboutStudent(body, ['profile']),

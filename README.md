@@ -80,7 +80,9 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
     password, name, class), edit or delete them, and reset a student's database (or a whole
     class's) to empty.
   * **Practical databases**: create the `prac_*` databases from an SQL box.
-  * **Settings**: "school network only" and how long history is kept.
+  * **Settings**: "school network only", how long history is kept, and **New
+    season**, which deletes the data of a class or every student but keeps
+    their logins for new students.
 
   The open tab is kept in the address (`#students`, `#worksheets`, ...), so a
   reload returns to it.
@@ -107,7 +109,7 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   later. Students then carry on with their answers, their place in the
   worksheet and their workspace tables. A stopped practical leaves its class
   free for another one (only one runs per class at a time), and queries run
-  while it is stopped are not counted in it. Workspaces are removed 30 days
+  while it is stopped are not counted in it. Workspaces are removed a year
   after the stop, because they count towards the storage quota; a practical
   resumed after that gives each student their tables as they were at the
   start of the question they are on. **Delete practical** removes a stopped
@@ -134,7 +136,7 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   the current question. The teacher's statements run on hidden copies
   (`s__ref_…`) as a MySQL account, `console_reference`, that can only change
   those copies and read practicals; the gateway creates it at startup.
-  Workspaces are kept for 30 days after the practical is stopped, or until
+  Workspaces are kept for a year after the practical is stopped, or until
   it is deleted; a student's saved answer is
   the statements they ran since their last reset.
 * **Bulk question import.** Instead of typing questions one by one, the
