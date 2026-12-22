@@ -11,6 +11,6 @@
     "test": "node --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {
-    "mysql2": "3.24.6"
+    "mysql2": "3.25.0"
   }
 }
