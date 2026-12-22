@@ -304,9 +304,9 @@ describe('classes', () => {
     const c = (await login(NEW_C, 'charlie-pass')).body;
     const b = (await login(OLD_B, 'bravo-pass')).body;
     const viewA = await ok('/v1/student/worksheet', asStudent(a));
-    assert.deepEqual(viewA.practical, { title: 'XII P1', className: 'XII A', paused: false, language: 'sql' });
+    assert.deepEqual(viewA.practical, { title: 'XII P1', className: 'XII A', language: 'sql' });
     assert.equal(viewA.questions.length, 1);
-    assert.deepEqual((await ok('/v1/student/worksheet', asStudent(c))).practical, { title: 'XI P1', className: 'XI B', paused: false, language: 'sql' });
+    assert.deepEqual((await ok('/v1/student/worksheet', asStudent(c))).practical, { title: 'XI P1', className: 'XI B', language: 'sql' });
     assert.deepEqual(await ok('/v1/student/worksheet', asStudent(b)), { practical: null, questions: [] });
 
     const answer = await ok('/v1/student/submit', asStudent(a, { questionId: viewA.questions[0].id, sql: 'SELECT COUNT(*) FROM T' }));
@@ -332,6 +332,50 @@ describe('classes', () => {
   it('resets only the chosen class', async () => {
     assert.deepEqual(await ok('/v1/teacher/reset', { all: true, classId: elevenB.id }), { reset: 1 });
     assert.deepEqual(await ok('/v1/teacher/reset', { all: true, classId: null }), { reset: 2 });
+  });
+});
+
+describe('new season', () => {
+  const season = (studentIds) => call('/v1/teacher/season/reset', { studentIds });
+
+  it('waits for the running practical of the students to stop', async () => {
+    const { students } = await ok('/v1/teacher/students', {});
+    const student = students.find((s) => s.studentId === OLD_A);
+    const session = await ok('/v1/teacher/session/start', { title: 'Still on', classId: student.classId });
+    const refused = await season([OLD_A]);
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /"Still on" is running/);
+    await ok('/v1/teacher/session/end', { sessionId: session.id });
+    assert.equal((await season([])).status, 400);
+    assert.equal((await season(Array(11).fill(OLD_A))).status, 400);
+  });
+
+  it('deletes everything of the old student but keeps the login for the new one', async () => {
+    const old = (await login(OLD_A, 'alpha-pass')).body;
+    await ok('/v1/student/query', asStudent(old, { sql: `CREATE TABLE MINE (A INT); CREATE DATABASE s_${OLD_A}_x` }));
+    const count = async (table, id) => {
+      const [[row]] = await pool.query(`SELECT COUNT(*) AS n FROM ${ADMIN_DB}.${table} WHERE student_id = ?`, [id]);
+      return Number(row.n);
+    };
+    assert.ok((await count('query_log', OLD_A)) > 0);
+    assert.ok((await count('worksheet_answers', OLD_A)) > 0);
+    const others = await count('query_log', NEW_C);
+    assert.ok(others > 0);
+    const className = old.className;
+
+    assert.deepEqual((await season([OLD_A, 'gone99'])).body, { reset: 1 });
+    assert.deepEqual([await count('query_log', OLD_A), await count('worksheet_answers', OLD_A)], [0, 0]);
+    assert.equal(await count('query_log', NEW_C), others, 'other students keep their data');
+    assert.equal((await call('/v1/student/query', asStudent(old, { sql: 'SELECT 1' }))).status, 401, 'the old student is logged out');
+
+    const fresh = (await login(OLD_A, 'alpha-pass')).body;
+    assert.equal(fresh.name, null, 'the new student is asked for a name');
+    assert.equal(fresh.className, className);
+    const { own } = await ok('/v1/student/databases', asStudent(fresh));
+    assert.deepEqual(own, [`s_${OLD_A}`]);
+    const tables = await ok('/v1/student/query', asStudent(fresh, { sql: 'SHOW TABLES' }));
+    assert.deepEqual(tables.results[0].rows, []);
+    assert.equal((await ok('/v1/student/name', asStudent(fresh, { name: 'Asha Rao' }))).name, 'Asha Rao');
   });
 });
 

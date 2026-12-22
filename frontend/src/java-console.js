@@ -5,8 +5,7 @@
 // During a Java practical the page shows its questions (worksheet.js) above
 // the Java box, with each question's test inputs. The Input box and Run are
 // hidden then: Run tests (also Ctrl+Enter) runs the program on those inputs.
-// While the practical is paused the page is free practice again. During an SQL practical the page
-// goes to the SQL page, where that practical is.
+// During an SQL practical the page goes to the SQL page, where that practical is.
 import './styles.css';
 import { api, API_BASE, ApiError } from './api.js';
 import { createEditor, showModifierKeys } from './editor.js';
@@ -70,7 +69,7 @@ function toLogin() {
 function answering() {
   const question = worksheet.activeQuestion();
   const practical = worksheet.practical();
-  return question && question.kind === 'java' && practical && !practical.paused ? question : null;
+  return question && question.kind === 'java' && practical ? question : null;
 }
 
 // While a question is answered, Run tests replaces Run and the Input box.
@@ -99,7 +98,7 @@ async function withBusy(button, work) {
       return;
     }
     output.prepend(renderJavaFailure(error.message));
-    // 404 or 409: the practical started, ended or changed.
+    // 404 or 409: the practical started, stopped or changed.
     if (error instanceof ApiError && (error.status === 404 || error.status === 409)) await worksheet.refresh();
   } finally {
     button.classList.remove('busy');
@@ -221,11 +220,11 @@ async function init() {
     console.error('Could not check for a running practical', error);
     return null;
   });
-  if (current?.practical && !current.practical.paused && current.practical.language !== 'java') {
+  if (current?.practical && current.practical.language !== 'java') {
     window.location.replace('/');
     return;
   }
-  pageSwitch.hidden = Boolean(current?.practical && !current.practical.paused);
+  pageSwitch.hidden = Boolean(current?.practical);
   start(me);
 }
 

@@ -19,7 +19,7 @@ const pageSwitch = document.getElementById('page-switch');
 // back there once they are in.
 const RETURN_PAGES = { java: '/java.html', python: '/python.html' };
 const returnTo = RETURN_PAGES[new URLSearchParams(window.location.search).get('next')] ?? null;
-// While a practical runs (not paused) the SQL | Java switch is hidden, so
+// While a practical runs the SQL | Java switch is hidden, so
 // students stay on the practical.
 let practicalRunning = false;
 const whoRoll = document.getElementById('who-roll');
@@ -57,7 +57,7 @@ const worksheet = createWorksheet({
     practicalRunning = running;
     pageSwitch.hidden = views.console.hidden || running;
   },
-  // A practical started, ended, paused or resumed: its databases and the
+  // A practical started, stopped or resumed: its databases and the
   // student's class may have changed too.
   onPracticalChanged: () => {
     if (!views.console.hidden) {

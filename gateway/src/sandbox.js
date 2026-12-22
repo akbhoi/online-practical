@@ -434,7 +434,16 @@ export class SandboxManager {
     return dropped;
   }
 
-  // Removes the workspaces of an ended practical.
+  // The ids of the practicals that students still have workspaces of.
+  async workspaceSessionIds() {
+    const [found] = await this.adminPool.query(
+      "SELECT SCHEMA_NAME AS db FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 's\\_%\\_p%\\_q%'",
+    );
+    const ids = found.map(({ db }) => /^s_[a-z0-9]{1,20}_p([0-9]+)_q[0-9]+$/.exec(db)?.[1]).filter(Boolean);
+    return [...new Set(ids.map(Number))];
+  }
+
+  // Removes the students' workspaces of one practical.
   dropSessionWorkspaces(sessionId) {
     const exact = new RegExp(`^s_[a-z0-9]{1,20}_p${sessionId}_q[0-9]+$`);
     return this.dropMatching(`s\\_%\\_p${sessionId}\\_q%`, (db) => exact.test(db));

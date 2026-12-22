@@ -66,6 +66,7 @@
           <label for="session-select" class="inline">Show</label>
           <select id="session-select"></select>
         </div>
+        <div id="session-stopped"></div>
         <div id="session-view" hidden>
           <div class="row spread overview-bar">
             <span class="muted small" id="overview-summary"></span>
@@ -311,6 +312,24 @@
           <button type="button" class="danger" id="history-clear">Delete all history now</button>
         </div>
         <span class="status" id="history-status" role="status"></span>
+      </section>
+
+      <section class="card" data-tab="settings">
+        <h2>New season</h2>
+        <p class="muted small">
+          Deletes the students' data so new students can use the same logins: their tables and databases, answers,
+          marks, query history and name. Usernames, passwords and classes stay, and each new student is asked for their
+          name at first login. Worksheets, practical databases and the list of practicals are kept. Download the CSV of
+          any practical you still need first: this cannot be undone.
+        </p>
+        <div class="row">
+          <label for="season-class" class="inline">Delete data of</label>
+          <select id="season-class"></select>
+          <label for="season-confirm" class="inline">Type DELETE to confirm</label>
+          <input id="season-confirm" class="days" autocomplete="off" />
+          <button type="button" class="danger" id="season-reset" disabled>Delete student data</button>
+        </div>
+        <span class="status" id="season-status" role="status"></span>
       </section>
     </main>
 

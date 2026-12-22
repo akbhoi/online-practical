@@ -3,8 +3,8 @@
 // on the SQL page, so this page sends the student there and they come back
 // after logging in.
 //
-// There are no Python practicals. While an SQL or Java practical runs (not
-// paused) the page sends the student to that practical's page, as the SQL
+// There are no Python practicals. While an SQL or Java practical runs
+// the page sends the student to that practical's page, as the SQL
 // and Java pages do for each other.
 import './styles.css';
 import { api, API_BASE, ApiError } from './api.js';
@@ -35,10 +35,10 @@ function toLogin() {
   window.location.replace(LOGIN_PAGE);
 }
 
-// The page a running practical (not paused) is on, or null.
+// The page a running practical is on, or null.
 function practicalPage(current) {
   const practical = current?.practical;
-  if (!practical || practical.paused) return null;
+  if (!practical) return null;
   return PRACTICAL_PAGES[practical.language ?? 'sql'] ?? PRACTICAL_PAGES.sql;
 }
 

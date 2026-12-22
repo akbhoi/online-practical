@@ -69,12 +69,12 @@ export function progressRoutes({ progress, requireStudent, limitStudent, teacher
       return progress.endSession(optionalId(body.sessionId, 'sessionId'));
     },
 
-    async 'teacher/session/pause'(body) {
-      return progress.pauseSession(positiveId(body.sessionId, 'sessionId'));
-    },
-
     async 'teacher/session/resume'(body) {
       return progress.resumeSession(positiveId(body.sessionId, 'sessionId'));
+    },
+
+    async 'teacher/session/delete'(body) {
+      return progress.deleteSession(positiveId(body.sessionId, 'sessionId'));
     },
 
     async 'teacher/session/overview'(body) {

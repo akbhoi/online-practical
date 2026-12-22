@@ -157,7 +157,7 @@ describe('Python free practice', () => {
     assert.equal((await runPython('print(1)')).status, 502);
   });
 
-  it('closes Python practice while a practical runs, and opens it while paused', async () => {
+  it('closes Python practice while a practical runs, and opens it once stopped', async () => {
     const started = await call('/v1/teacher/session/start', { title: 'Python closed test' });
     assert.equal(started.status, 200, JSON.stringify(started.body));
     const sessionId = started.body.id;
@@ -166,7 +166,7 @@ describe('Python free practice', () => {
       const closed = await runPython('print("hi")');
       assert.equal(closed.status, 409);
       assert.match(closed.body.error, /A practical is running, so Python practice is closed/);
-      assert.equal((await call('/v1/teacher/session/pause', { sessionId })).status, 200);
+      assert.equal((await call('/v1/teacher/session/end', { sessionId })).status, 200);
       const open = await runPython('print("hi")');
       assert.equal(open.status, 200, JSON.stringify(open.body));
     } finally {

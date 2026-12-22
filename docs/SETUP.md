@@ -217,7 +217,7 @@ page shows the lab server's state at the top (**Lab server on**, **starting**,
 * **Start practical** refuses while the lab server is not on, and tells you
   to power it on first.
 * **Power off** asks for confirmation, and asks again if a practical is still
-  running (a paused practical does not count: its work is saved).
+  running (a stopped practical does not count: its work is saved).
 * Students see "The lab server is switched off. Ask your teacher to turn it
   on." instead of an error.
 * **Idle power-off:** the VM powers itself off after **60 minutes** with no
@@ -378,18 +378,22 @@ at every check, so no restart is needed.
    are ignored, and order only matters if you ticked it. If you change a
    practical database's data or edit the worksheet during class, press
    **Re-check answers** (editing the running worksheet re-checks on its own).
-4. **Period over, practical not finished?** Press **Pause practical**
-   instead of ending it. Students keep their answers, their place in the
-   worksheet and their workspace tables, but cannot check, submit or reset
-   until you press **Resume practical**, the next day or later; the VM can
-   be powered off in between. A student who closes the tab finds their last
-   query for the open SELECT question back in the SQL box. Only the teacher
-   can pause or resume, and a paused practical keeps its class: end it to
-   start a different one.
-5. **End of class.** Press **End practical** (no more answers are accepted),
+4. **End of class.** Press **Stop practical** (no more answers are accepted),
    then **Download CSV**: one row per student of the class with queries run, errors,
    first and last query time, 1/0 per question (blank if not submitted) and
    the total. Past practicals stay in the **Show** list.
+5. **Not finished?** Next time, the next day or later, pick the practical
+   under **Show** and press **Resume practical**. Students carry on with
+   their answers, their place in the worksheet and their workspace tables;
+   the VM can be powered off in between. A student who closed the tab finds
+   their last query for the open SELECT question back in the SQL box. If
+   another practical is running for the class, stop that one first.
+   Workspace tables are kept for a year after the stop; later than that,
+   students get their tables as they were at the start of the question they
+   are on.
+6. **Tidying up.** **Delete practical** removes a stopped practical with
+   every student's answers and marks. It cannot be undone, so download the
+   CSV first. The students' query history is kept.
 
 Each class can have one practical running, and several classes can run
 theirs at the same time; the class view lists only that class. A practical
@@ -405,6 +409,17 @@ the VM's MySQL, so it costs nothing extra. Each query is stored once, cut to
 days by default) is deleted automatically every 6 hours, and **Delete all
 history now** empties it. Worksheet answers and marks are kept when history
 is deleted. Deleting a student deletes their history and answers.
+
+**New season.** When new students take over last year's logins, open
+**Settings → New season**, choose a class (or all students), type `DELETE` and
+press **Delete student data**. It deletes their tables and databases, answers,
+marks, query history and names, and logs them out. Usernames, passwords and
+classes stay, and each new student is asked for their name at first login.
+Worksheets, practical databases and the list of practicals are kept (old
+practicals are then empty: resume them for the new students or delete them).
+Download any CSV you still need first. Last year's students still know the
+passwords; to change them, import a CSV with the same usernames and new
+passwords.
 
 ## Restricting the console to the school network
 
@@ -544,6 +559,10 @@ count as "All classes". Update the gateway first, then the Worker
 stay logged in. Then create the classes on the **Students** tab and assign
 students with **Edit**, or import a CSV with `username,password,class` and
 blank passwords to keep everyone's current password.
+
+**Upgrading from pause to stop.** On its first start the gateway turns every
+paused practical into a stopped one, which can be resumed. Update the
+gateway first, then the Worker, then the front end.
 
 **Changing the teacher password.** In the `worker` folder:
 
