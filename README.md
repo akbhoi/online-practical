@@ -72,8 +72,8 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   MySQL resource limits, a 20 MB storage quota per student, rate limits, and
   at most 500 rows returned per result.
 * **The teacher page** (`/teacher.html`) has five tabs:
-  * **Practical session**: start, pause, resume and end a practical for a
-    class, and follow it live.
+  * **Practical session**: start, stop, resume and delete a practical for
+    a class, and follow it live.
   * **Worksheets**: write SQL and Java worksheets, or import their questions
     from a file.
   * **Students**: add classes, import students from a CSV (username,
@@ -100,16 +100,20 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   teacher sets (90 days by default).
 
   ![Live class view](docs/screenshots/progress.png)
-* **Pause and resume.** When the period ends before the class has finished,
-  the teacher presses **Pause practical** instead of ending it. Students keep
-  their answers, their place in the worksheet and their workspace tables, and
-  see that the practical is paused; nobody can check, submit or reset until
-  the teacher presses **Resume practical**, the next day or later. Only the
-  teacher can pause or resume. A paused practical keeps its class and does
-  not stop the VM from being powered off, and queries run while it is paused
-  are not counted in it.
+* **Stop and resume.** The teacher presses **Stop practical** when the period
+  ends, whether or not the class has finished. Students go back to free
+  practice, and nobody can check or submit until the teacher picks the
+  practical under **Show** and presses **Resume practical**, the next day or
+  later. Students then carry on with their answers, their place in the
+  worksheet and their workspace tables. A stopped practical leaves its class
+  free for another one (only one runs per class at a time), and queries run
+  while it is stopped are not counted in it. Workspaces are removed 30 days
+  after the stop, because they count towards the storage quota; a practical
+  resumed after that gives each student their tables as they were at the
+  start of the question they are on. **Delete practical** removes a stopped
+  practical with its answers and marks for good.
 
-  ![Paused practical on the teacher page](docs/screenshots/pause-teacher.png)
+  ![Stopped practical on the teacher page](docs/screenshots/stopped-teacher.png)
 * **Questions where students change tables (DDL and DML).** A worksheet
   question can be of type *change tables* instead of *SELECT*: the teacher
   writes the statements that make the change (`CREATE TABLE`, `ALTER TABLE`,
@@ -130,7 +134,8 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   the current question. The teacher's statements run on hidden copies
   (`s__ref_…`) as a MySQL account, `console_reference`, that can only change
   those copies and read practicals; the gateway creates it at startup.
-  Workspaces are dropped when the practical ends; a student's saved answer is
+  Workspaces are kept for 30 days after the practical is stopped, or until
+  it is deleted; a student's saved answer is
   the statements they ran since their last reset.
 * **Bulk question import.** Instead of typing questions one by one, the
   teacher can write them in Excel (or have an AI tool generate them) and add
@@ -145,7 +150,7 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   worksheet, and saving it runs every answer query as usual. A JSON file is a
   list of objects with the same keys, or `{ "title": ..., "questions": [...] }`.
 * **Live updates.** Pages change by themselves, without a reload: students
-  see a practical start, pause, resume or end within a second or two, new
+  see a practical start, stop or resume within a second or two, new
   practical databases appear in their Database list, and a name or class the
   teacher changes shows in their header. The teacher's class view updates as
   students submit, and the Students list shows new logins. Every open page
@@ -184,7 +189,7 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   sandbox, with the same limits and queue as Java. Python is run exactly as
   typed (no auto-format, since indentation is part of the program). Runs go
   into the history marked *Python*. There are no Python practicals yet, so
-  the page is closed while a practical runs and opens again when it is paused.
+  the page is closed while a practical runs and opens again when it is stopped.
 
   ![Python mode](docs/screenshots/python-console.png)
 * **Java worksheets.** A worksheet question can be *Students write a Java
@@ -202,8 +207,8 @@ Setup instructions are in **[docs/SETUP.md](docs/SETUP.md)**.
   (read-only) sit above the Java box. The Input box is hidden: **Run tests**
   (or Ctrl+Enter) runs the program on every test input and marks each one ✓
   or ✗ with what their program printed (never the teacher's output), and
-  **Submit** saves a program that passes every test. While the practical is
-  paused the page is free practice again. Questions open in order, as in SQL
+  **Submit** saves a program that passes every test. Once the practical is
+  stopped the page is free practice again. Questions open in order, as in SQL
   practicals, and the teacher sees the programs and runs in the same overview.
   After the teacher edits a Java question during a practical, students who
   already submitted it submit again: Java answers are not re-run for the

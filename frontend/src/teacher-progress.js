@@ -60,7 +60,7 @@ function clock(value) {
   return typeof value === 'string' ? value.slice(11, 16) : '—';
 }
 
-// "2026-12-04 10:42" (a paused practical may be resumed days later).
+// "2026-12-04 10:42" (a stopped practical may be resumed days later).
 function dayClock(value) {
   return typeof value === 'string' ? `${value.slice(0, 10)} ${clock(value)}` : '—';
 }
@@ -113,33 +113,46 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     return session.classId === null ? 'All classes' : (session.className ?? 'Deleted class');
   }
 
+  function banner(session, stopped, ...buttons) {
+    const box = el('div', stopped ? 'running-banner stopped' : 'running-banner');
+    const text = el('div');
+    const worksheet = session.worksheetTitle ? ` · Worksheet: ${session.worksheetTitle}` : ' · No worksheet';
+    text.append(
+      el('strong', '', `${stopped ? 'Stopped' : 'Running'} for ${classLabel(session)}: ${session.title}`),
+      el(
+        'div',
+        'muted small',
+        stopped
+          ? `Started ${dayClock(session.startedAt)} · Stopped ${dayClock(session.endedAt)}${worksheet}. Students' work is kept; resume it to let them carry on.`
+          : `Started ${dayClock(session.startedAt)}${worksheet}`,
+      ),
+    );
+    const actions = el('div', 'banner-actions');
+    actions.append(...buttons);
+    box.append(text, actions);
+    return box;
+  }
+
   function renderRunning() {
-    const list = $('session-running-list');
-    list.replaceChildren(
+    $('session-running-list').replaceChildren(
       ...runningSessions.map((running) => {
-        const banner = el('div', running.paused ? 'running-banner paused' : 'running-banner');
-        const text = el('div');
-        const worksheet = running.worksheetTitle ? ` · Worksheet: ${running.worksheetTitle}` : ' · No worksheet';
-        text.append(
-          el('strong', '', `${running.paused ? 'Paused' : 'Running'} for ${classLabel(running)}: ${running.title}`),
-          el(
-            'div',
-            'muted small',
-            running.paused
-              ? `Started ${dayClock(running.startedAt)} · Paused ${dayClock(running.pausedAt)}${worksheet}. Students' answers and tables are kept; they cannot check or submit until you resume.`
-              : `Started ${clock(running.startedAt)}${worksheet}`,
-          ),
-        );
-        const actions = el('div', 'banner-actions');
-        const toggle = running.paused
-          ? button('▶ Resume practical', () => setPaused(running, false, toggle), 'primary')
-          : button('⏸ Pause practical', () => setPaused(running, true, toggle));
-        const end = button('End practical', () => endSession(running, end), 'danger');
-        actions.append(toggle, end);
-        banner.append(text, actions);
-        return banner;
+        const stop = button('■ Stop practical', () => stopSession(running, stop), 'danger');
+        return banner(running, false, stop);
       }),
     );
+  }
+
+  // Resume and Delete for the practical picked under Show, once it is stopped.
+  function renderStopped() {
+    const session = sessions.find((s) => s.id === selectedSessionId);
+    const box = $('session-stopped');
+    if (!session || session.running) {
+      box.replaceChildren();
+      return;
+    }
+    const resume = button('▶ Resume practical', () => resumeSession(session, resume), 'primary');
+    const remove = button('Delete practical', () => deleteSession(session, remove), 'danger');
+    box.replaceChildren(banner(session, true, resume, remove));
   }
 
   function renderClassSelect() {
@@ -161,6 +174,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
 
   function renderSessionControls() {
     renderRunning();
+    renderStopped();
     renderClassSelect();
     // A practical for every student runs on its own.
     $('session-start').hidden = runningSessions.some((s) => s.classId === null);
@@ -169,7 +183,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     if (sessions.length === 0) select.append(option('', 'No practicals yet'));
     for (const s of sessions) {
       const day = String(s.startedAt).slice(0, 10);
-      select.append(option(s.id, `${s.paused ? '⏸ ' : s.running ? '● ' : ''}${day} ${clock(s.startedAt)} · ${classLabel(s)} · ${s.title}`));
+      select.append(option(s.id, `${s.running ? '● ' : ''}${day} ${clock(s.startedAt)} · ${classLabel(s)} · ${s.title}`));
     }
     if (selectedSessionId !== null) select.value = String(selectedSessionId);
     $('session-view').hidden = selectedSessionId === null;
@@ -229,40 +243,63 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     await loadSessions();
   }
 
-  // Only the teacher pauses and resumes a practical, e.g. at the end of the
-  // period and at the start of the next one.
-  async function setPaused(running, pause, toggleButton) {
-    if (pause && !window.confirm(`Pause "${running.title}" for ${classLabel(running)}? Students keep their answers and tables but cannot check or submit until you resume it.`)) {
+  async function stopSession(running, stopButton) {
+    if (!window.confirm(`Stop "${running.title}" for ${classLabel(running)}? Students can no longer check or submit answers. Their work is kept, and you can resume the practical later.`)) {
       return;
     }
-    toggleButton.disabled = true;
-    const done = await guarded('session-status', () =>
-      api(`/api/teacher/session/${pause ? 'pause' : 'resume'}`, { method: 'POST', body: { sessionId: running.id } }),
-    );
-    toggleButton.disabled = false;
-    if (!done) return;
-    setStatus(
-      'session-status',
-      pause
-        ? `Practical paused for ${classLabel(running)}. Resume it when the class is back; students carry on where they stopped.`
-        : `Practical resumed for ${classLabel(running)}. Students can carry on within seconds.`,
-      'good',
-    );
-    await loadSessions();
-  }
-
-  async function endSession(running, endButton) {
-    if (!window.confirm(`End "${running.title}" for ${classLabel(running)}? Students can no longer submit answers. Their work and history are kept.`)) {
-      return;
-    }
-    endButton.disabled = true;
+    stopButton.disabled = true;
     const done = await guarded('session-status', () =>
       api('/api/teacher/session/end', { method: 'POST', body: { sessionId: running.id } }),
     );
-    endButton.disabled = false;
+    stopButton.disabled = false;
     if (!done) return;
-    setStatus('session-status', 'Practical ended. Download the CSV for your records.', 'good');
+    // Show the stopped practical, with its Resume and Delete buttons.
+    select(running.id);
+    setStatus('session-status', `Practical stopped for ${classLabel(running)}. Resume it below when the class is back, or download the CSV for your records.`, 'good');
     await loadSessions();
+  }
+
+  async function resumeSession(session, resumeButton) {
+    const powerProblem = powerWarning();
+    if (powerProblem) {
+      setStatus('session-status', powerProblem, 'bad');
+      return;
+    }
+    resumeButton.disabled = true;
+    setStatus('session-status', 'Resuming… the worksheet answers are being checked.');
+    hideDetails('session-errors');
+    const done = await guarded(
+      'session-status',
+      () => api('/api/teacher/session/resume', { method: 'POST', body: { sessionId: session.id } }),
+      'session-errors',
+    );
+    resumeButton.disabled = false;
+    if (!done) return;
+    setStatus('session-status', `Practical resumed for ${classLabel(session)}. Students carry on where they stopped within seconds.`, 'good');
+    await loadSessions();
+  }
+
+  async function deleteSession(session, deleteButton) {
+    if (!window.confirm(`Delete "${session.title}" for ${classLabel(session)}? Every student's answers and marks in it are deleted. This cannot be undone.`)) {
+      return;
+    }
+    deleteButton.disabled = true;
+    const done = await guarded('session-status', () =>
+      api('/api/teacher/session/delete', { method: 'POST', body: { sessionId: session.id } }),
+    );
+    deleteButton.disabled = false;
+    if (!done) return;
+    if (selectedSessionId === session.id) select(null);
+    setStatus('session-status', `Deleted "${session.title}".`, 'good');
+    await loadSessions();
+  }
+
+  // Picks the practical shown below; an open student belongs to the old one.
+  function select(sessionId) {
+    if (sessionId === selectedSessionId) return;
+    selectedSessionId = sessionId;
+    detailStudentId = null;
+    $('detail').hidden = true;
   }
 
   async function recheck() {
@@ -302,8 +339,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
   // ----------------------------------------------------------- overview
 
   function renderOverview(data) {
-    // A paused practical is not live: nobody is idle or working in it.
-    const running = data.session.running && !data.session.paused;
+    const { running } = data.session;
     $('session-recheck').hidden = data.questions.length === 0;
     const head = $('overview-head');
     const headRow = el('tr');
@@ -404,7 +440,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
     $('question-list-box').hidden = data.questions.length === 0;
     $('overview-summary').textContent = `${counts.started} of ${data.students.length} students have started${
       counts.stuck > 0 ? ` · ${counts.stuck} may be stuck` : ''
-    }${running ? (liveConnected ? ' · updates live' : ` · refreshes every ${POLL_MS / 1000} s`) : data.session.paused ? ' · paused' : ' · ended'}`;
+    }${running ? (liveConnected ? ' · updates live' : ` · refreshes every ${POLL_MS / 1000} s`) : ' · stopped'}`;
   }
 
   async function loadOverview() {
@@ -926,9 +962,7 @@ export function createProgressPanel({ guarded, setStatus, practicalNames, classL
   $('session-export').addEventListener('click', exportCsv);
   $('session-refresh').addEventListener('click', loadSessions);
   $('session-select').addEventListener('change', async () => {
-    selectedSessionId = $('session-select').value === '' ? null : Number($('session-select').value);
-    detailStudentId = null;
-    $('detail').hidden = true;
+    select($('session-select').value === '' ? null : Number($('session-select').value));
     renderSessionControls();
     schedulePolling();
     await loadOverview();

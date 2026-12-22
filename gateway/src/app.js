@@ -211,8 +211,8 @@ export async function createGateway(config, { logger = console } = {}) {
       // During an SQL practical students work on its questions, not free
       // Java. In a Java practical they try their program on their own input.
       const practical = await progress.runningSessionFor(student.classId);
-      if (practical && !practical.paused && practical.language !== 'java') {
-        throw new HttpError(409, 'A practical is running, so Java practice is closed until your teacher ends or pauses it.');
+      if (practical && practical.language !== 'java') {
+        throw new HttpError(409, 'A practical is running, so Java practice is closed until your teacher stops it.');
       }
       const response = await java.run(source, [input]);
       const problem = javaRunProblem(response);
@@ -222,7 +222,7 @@ export async function createGateway(config, { logger = console } = {}) {
 
     // Free practice in Python, like Java above: the program runs on the
     // input the student typed. There are no Python practicals, so a running
-    // practical (not paused) closes it.
+    // practical closes it.
     async 'student/python/run'(body) {
       const student = await requireStudent(body);
       limitStudent(student.studentId);
@@ -230,8 +230,8 @@ export async function createGateway(config, { logger = console } = {}) {
       if (source.trim() === '') throw new ValidationError('Type a program first');
       const input = body.input === undefined ? '' : requireString(body, 'input');
       const practical = await progress.runningSessionFor(student.classId);
-      if (practical && !practical.paused) {
-        throw new HttpError(409, 'A practical is running, so Python practice is closed until your teacher ends or pauses it.');
+      if (practical) {
+        throw new HttpError(409, 'A practical is running, so Python practice is closed until your teacher stops it.');
       }
       const response = await java.runPython(source, [input]);
       const run = response.runs[0];

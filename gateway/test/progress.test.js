@@ -6,6 +6,7 @@ import { after, before, describe, it } from 'node:test';
 import mysql from 'mysql2/promise';
 import { createGateway } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
+import { migrateAdminDatabase } from '../src/migrations.js';
 import { sign } from '../src/signing.js';
 
 const SECRET = 'test-shared-secret-0123456789abcdef';
@@ -366,49 +367,83 @@ describe('progress tracking', () => {
     assert.deepEqual([b[1], ...b.slice(7)], ['Bhavin', '1', '1', '0', '2', '3']);
   });
 
-  it('lets the teacher pause the practical and resume it later with every answer kept', async () => {
-    const paused = await ok('/v1/teacher/session/pause', { sessionId: session.id });
-    assert.deepEqual([paused.running, paused.paused], [true, true]);
-    assert.ok(paused.pausedAt);
-    assert.equal((await ok('/v1/teacher/session/pause', { sessionId: session.id })).paused, true, 'pausing twice is harmless');
-    const list = await ok('/v1/teacher/session/list', {});
-    assert.deepEqual(list.running.map((r) => [r.id, r.paused]), [[session.id, true]]);
-    const blocked = await call('/v1/teacher/session/start', { title: 'Other', worksheetId: worksheet.id });
-    assert.equal(blocked.status, 409, 'a paused practical keeps its class');
+  const grouped = 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP BY DEPTNO';
 
-    const view = await ok('/v1/student/worksheet', { studentId: ROLL_B, ip: IP });
-    assert.equal(view.practical.paused, true);
-    assert.deepEqual(view.questions.map((x) => x.status), ['correct', 'correct', 'error']);
-    assert.equal(view.questions[2].lastRun, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP DEPTNO', 'the last query comes back after closing the tab');
-    const checked = await check(ROLL_B, q.grouped, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP BY DEPTNO');
-    assert.equal(checked.status, 409);
-    assert.match(checked.body.error, /paused/);
-    assert.equal((await submit(ROLL_B, q.grouped, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP BY DEPTNO')).status, 409);
-    await query(ROLL_B, 'SELECT 2 AS while_paused');
-    let detail = await ok('/v1/teacher/student-activity', { sessionId: session.id, roll: ROLL_B });
-    assert.ok(!detail.history.some((h) => h.sql === 'SELECT 2 AS while_paused'), 'queries while paused are not part of the practical');
-
-    const resumed = await ok('/v1/teacher/session/resume', { sessionId: session.id });
-    assert.deepEqual([resumed.running, resumed.paused, resumed.pausedAt], [true, false, null]);
-    assert.equal((await ok('/v1/student/worksheet', { studentId: ROLL_B, ip: IP })).practical.paused, false);
-    const again = await check(ROLL_B, q.grouped, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP BY DEPTNO');
-    assert.deepEqual(again.body.verdict, { status: 'correct', reason: null });
-    detail = await ok('/v1/teacher/student-activity', { sessionId: session.id, roll: ROLL_B });
-    assert.equal(detail.answers.length, 3, 'answers from before the pause are kept');
-  });
-
-  it('ends the practical and stops accepting answers', async () => {
+  it('stops the practical and stops accepting answers', async () => {
     assert.deepEqual(await ok('/v1/teacher/session/end', {}), { ended: 1 });
-    const late = await submit(ROLL_A, q.grouped, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP BY DEPTNO');
+    const late = await submit(ROLL_B, q.grouped, grouped);
     assert.equal(late.status, 409);
-    assert.deepEqual(await ok('/v1/student/worksheet', { studentId: ROLL_A, ip: IP }), { practical: null, questions: [] });
-    await query(ROLL_A, 'SELECT 1');
-    const { history } = await ok('/v1/teacher/student-activity', { sessionId: session.id, roll: ROLL_A });
-    assert.ok(!history.some((h) => h.sql === 'SELECT 1'));
+    assert.equal((await check(ROLL_B, q.grouped, grouped)).status, 409);
+    assert.deepEqual(await ok('/v1/student/worksheet', { studentId: ROLL_B, ip: IP }), { practical: null, questions: [] });
+    await query(ROLL_B, 'SELECT 2 AS while_stopped');
+    const { history } = await ok('/v1/teacher/student-activity', { sessionId: session.id, roll: ROLL_B });
+    assert.ok(!history.some((h) => h.sql === 'SELECT 2 AS while_stopped'), 'queries while stopped are not part of the practical');
     const overview = await ok('/v1/teacher/session/overview', { sessionId: session.id });
     assert.equal(overview.session.running, false);
-    assert.equal((await call('/v1/teacher/session/pause', { sessionId: session.id })).status, 409);
-    assert.equal((await call('/v1/teacher/session/resume', { sessionId: session.id })).status, 409);
+    assert.ok(overview.session.endedAt);
+  });
+
+  it('resumes a stopped practical with every answer kept', async () => {
+    const other = await ok('/v1/teacher/session/start', { title: 'Other' });
+    const blocked = await call('/v1/teacher/session/resume', { sessionId: session.id });
+    assert.equal(blocked.status, 409, 'another practical runs in its place');
+    assert.match(blocked.body.error, /"Other" is running/);
+    assert.equal((await call('/v1/teacher/session/delete', { sessionId: other.id })).status, 409, 'a running practical is not deleted');
+    await ok('/v1/teacher/session/end', { sessionId: other.id });
+    assert.deepEqual(await ok('/v1/teacher/session/delete', { sessionId: other.id }), { deleted: 1 });
+
+    const resumed = await ok('/v1/teacher/session/resume', { sessionId: session.id });
+    assert.deepEqual([resumed.id, resumed.running, resumed.endedAt], [session.id, true, null]);
+    assert.equal((await ok('/v1/teacher/session/resume', { sessionId: session.id })).running, true, 'resuming twice is harmless');
+    const view = await ok('/v1/student/worksheet', { studentId: ROLL_B, ip: IP });
+    assert.deepEqual(view.questions.map((x) => x.status), ['correct', 'correct', 'error']);
+    assert.equal(view.questions[2].lastRun, 'SELECT DEPTNO, COUNT(*) FROM EMP GROUP DEPTNO', 'the last query comes back after closing the tab');
+    assert.deepEqual((await check(ROLL_B, q.grouped, grouped)).body.verdict, { status: 'correct', reason: null });
+    const detail = await ok('/v1/teacher/student-activity', { sessionId: session.id, roll: ROLL_B });
+    assert.equal(detail.answers.length, 3, 'answers from before the stop are kept');
+  });
+
+  it('checks answers again on resuming when the worksheet was edited while stopped', async () => {
+    await ok('/v1/teacher/session/end', { sessionId: session.id });
+    const original = await ok('/v1/teacher/worksheet/get', { id: worksheet.id });
+    const save = (questions) => ok('/v1/teacher/worksheet/save', { id: worksheet.id, worksheet: { title: original.title, questions } });
+    const statuses = async () => (await ok('/v1/student/worksheet', { studentId: ROLL_B, ip: IP })).questions.map((x) => x.status);
+    await save(original.questions.map((x, i) => (i === 0 ? { ...x, referenceSql: 'SELECT 12345' } : x)));
+    await ok('/v1/teacher/session/resume', { sessionId: session.id });
+    assert.deepEqual((await statuses())[0], 'wrong');
+    await save(original.questions);
+    assert.deepEqual(await statuses(), ['correct', 'correct', 'error']);
+    await ok('/v1/teacher/session/end', { sessionId: session.id });
+  });
+
+  it('turns practicals paused before the update into stopped ones', async () => {
+    const table = `${mysql.escapeId(ADMIN_DB)}.practical_sessions`;
+    const paused = await ok('/v1/teacher/session/start', { title: 'Paused before' });
+    await pool.query(`ALTER TABLE ${table} ADD COLUMN paused_at TIMESTAMP NULL`);
+    await pool.query(`UPDATE ${table} SET paused_at = '2026-12-01 10:00:00' WHERE session_id = ?`, [paused.id]);
+    await migrateAdminDatabase(pool, ADMIN_DB, { logger: { log() {} } });
+    await migrateAdminDatabase(pool, ADMIN_DB, { logger: { log() {} } });
+    const { sessions } = await ok('/v1/teacher/session/list', {});
+    const row = sessions.find((s) => s.id === paused.id);
+    assert.deepEqual([row.running, String(row.endedAt).slice(0, 19)], [false, '2026-12-01 10:00:00']);
+    assert.equal((await ok('/v1/teacher/session/resume', { sessionId: paused.id })).running, true);
+    await ok('/v1/teacher/session/end', { sessionId: paused.id });
+    await ok('/v1/teacher/session/delete', { sessionId: paused.id });
+  });
+
+  it('deletes a stopped practical and its answers, keeping the students\' queries', async () => {
+    const extra = await ok('/v1/teacher/session/start', { title: 'To delete', worksheetId: worksheet.id });
+    assert.equal((await submit(ROLL_A, q.over, 'SELECT 1')).status, 200);
+    await query(ROLL_A, 'SELECT 3 AS in_deleted');
+    await ok('/v1/teacher/session/end', { sessionId: extra.id });
+    await ok('/v1/teacher/session/delete', { sessionId: extra.id });
+    assert.equal((await call('/v1/teacher/session/delete', { sessionId: extra.id })).status, 404);
+    assert.equal((await call('/v1/teacher/session/resume', { sessionId: extra.id })).status, 404);
+    const [[left]] = await pool.query(`SELECT COUNT(*) AS n FROM ${ADMIN_DB}.worksheet_answers WHERE session_id = ?`, [extra.id]);
+    assert.equal(Number(left.n), 0);
+    const [rows] = await pool.query(`SELECT session_id FROM ${ADMIN_DB}.query_log WHERE sql_text = 'SELECT 3 AS in_deleted'`);
+    assert.deepEqual(rows.map((r) => r.session_id), [null]);
+    assert.equal((await ok('/v1/teacher/student-activity', { sessionId: session.id, roll: ROLL_B })).answers.length, 3, 'other practicals keep theirs');
   });
 
   it('purges history past the retention period and can clear it all', async () => {

@@ -328,14 +328,11 @@ const routes: Record<string, Handler> = {
         if (!(error instanceof GatewayError)) throw error;
       }
       // The gateway lists every running practical (one per class); older
-      // gateways return the one running practical or null. A paused
-      // practical does not keep the VM on: its work is saved in MySQL and
-      // carries on when the VM is powered on again.
-      const live = (Array.isArray(running) ? running : [running]).filter(
-        (session) => session && !(session as { paused?: unknown }).paused,
-      );
+      // gateways return the one running practical or null. A stopped
+      // practical does not keep the VM on: its work is saved in MySQL.
+      const live = (Array.isArray(running) ? running : [running]).filter(Boolean);
       if (live.length > 0) {
-        throw new HttpError(409, 'A practical is running. End it first, or confirm to power off anyway.', 'practical_running');
+        throw new HttpError(409, 'A practical is running. Stop it first, or confirm to power off anyway.', 'practical_running');
       }
     }
     const vm = await vmStatus(env, { fresh: true });
@@ -536,8 +533,8 @@ const routes: Record<string, Handler> = {
   'GET /api/teacher/sessions': teacherRoute('/v1/teacher/session/list'),
   'POST /api/teacher/session/start': teacherRoute('/v1/teacher/session/start', ['title', 'worksheetId', 'classId']),
   'POST /api/teacher/session/end': teacherRoute('/v1/teacher/session/end', ['sessionId']),
-  'POST /api/teacher/session/pause': teacherRoute('/v1/teacher/session/pause', ['sessionId']),
   'POST /api/teacher/session/resume': teacherRoute('/v1/teacher/session/resume', ['sessionId']),
+  'POST /api/teacher/session/delete': teacherRoute('/v1/teacher/session/delete', ['sessionId']),
   'POST /api/teacher/session/overview': teacherRoute('/v1/teacher/session/overview', ['sessionId']),
   'POST /api/teacher/session/recheck': teacherRoute('/v1/teacher/session/recheck', ['sessionId']),
   'POST /api/teacher/session/export': teacherRoute('/v1/teacher/session/export', ['sessionId']),
@@ -630,8 +627,8 @@ const routeHints: Record<string, (source: HintSource) => Hint[]> = {
   'POST /api/teacher/worksheet/delete': () => [{ to: 'teacher', topics: ['worksheets'] }],
   'POST /api/teacher/session/start': () => PRACTICAL_CHANGED,
   'POST /api/teacher/session/end': () => PRACTICAL_CHANGED,
-  'POST /api/teacher/session/pause': () => PRACTICAL_CHANGED,
   'POST /api/teacher/session/resume': () => PRACTICAL_CHANGED,
+  'POST /api/teacher/session/delete': () => PRACTICAL_CHANGED,
   'POST /api/teacher/session/recheck': () => [
     { to: 'students', topics: ['worksheet'] },
     { to: 'teacher', topics: ['progress'] },

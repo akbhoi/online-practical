@@ -94,12 +94,12 @@ async function migrateSessions(pool, database, logger) {
   if (!(await indexExists(pool, database, 'practical_sessions', 'session_running'))) {
     await pool.query(`ALTER TABLE ${table} ADD KEY session_running (running)`);
   }
-  if (!(await columnInfo(pool, database, 'practical_sessions', 'paused_at'))) {
-    logger.log('Migrating practicals: adding pause and resume');
-    await pool.query(
-      `ALTER TABLE ${table} ADD COLUMN paused_at TIMESTAMP NULL
-         COMMENT 'Set while the teacher has paused the practical' AFTER ended_at`,
-    );
+  // Pausing was replaced by stopping, which can be resumed too: a practical
+  // that was paused becomes one stopped at that time.
+  if (await columnInfo(pool, database, 'practical_sessions', 'paused_at')) {
+    logger.log('Migrating practicals: paused practicals become stopped ones, which can be resumed');
+    await pool.query(`UPDATE ${table} SET ended_at = paused_at WHERE ended_at IS NULL AND paused_at IS NOT NULL`);
+    await pool.query(`ALTER TABLE ${table} DROP COLUMN paused_at`);
   }
   // The old key allowed one running practical in the whole school.
   if (await indexExists(pool, database, 'practical_sessions', 'one_running')) {

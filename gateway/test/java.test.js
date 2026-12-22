@@ -158,7 +158,7 @@ describe('Java free practice', () => {
     assert.equal((await runJava('class Main {}')).status, 502);
   });
 
-  it('closes Java practice while a practical runs, and opens it while paused', async () => {
+  it('closes Java practice while a practical runs, and opens it once stopped', async () => {
     const started = await call('/v1/teacher/session/start', { title: 'Java closed test' });
     assert.equal(started.status, 200, JSON.stringify(started.body));
     const sessionId = started.body.id;
@@ -167,7 +167,7 @@ describe('Java free practice', () => {
       const closed = await runJava('class Main {}');
       assert.equal(closed.status, 409);
       assert.match(closed.body.error, /A practical is running/);
-      assert.equal((await call('/v1/teacher/session/pause', { sessionId })).status, 200);
+      assert.equal((await call('/v1/teacher/session/end', { sessionId })).status, 200);
       const open = await runJava('class Main {}');
       assert.equal(open.status, 200, JSON.stringify(open.body));
     } finally {

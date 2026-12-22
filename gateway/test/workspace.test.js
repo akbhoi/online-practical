@@ -285,28 +285,44 @@ describe('questions where students change tables', () => {
     assert.deepEqual(again.results[0].rows, [['2']]);
   });
 
-  it('keeps the workspace while the practical is paused, so the student carries on after resuming', async () => {
+  it('keeps the workspace while the practical is stopped, so the student carries on after resuming', async () => {
     const own = `s_${ROLL_B}_p${session.id}_q${q.addColumn}`;
     const started = await check(ROLL_B, q.addColumn, 'ALTER TABLE DEPT ADD CITY VARCHAR(10)');
     assert.equal(started.body.verdict.status, 'wrong');
-    await ok('/v1/teacher/session/pause', { sessionId: session.id });
+    await ok('/v1/teacher/session/end', { sessionId: session.id });
+    assert.deepEqual(await databases('s\\_\\_ref\\_%'), [], 'the copies of the teacher are dropped');
     assert.equal((await check(ROLL_B, q.addColumn, 'ALTER TABLE DEPT MODIFY CITY VARCHAR(20)')).status, 409);
-    assert.equal((await reset(ROLL_B, q.addColumn)).status, 409, 'no reset while paused');
+    assert.equal((await reset(ROLL_B, q.addColumn)).status, 409, 'no reset while stopped');
+    assert.equal(await gateway.progress.purgeWorkspaces(), 0, 'a practical stopped today keeps its workspaces');
+    await ok('/v1/teacher/session/resume', { sessionId: session.id });
     const view = await worksheetOf(ROLL_B);
-    assert.equal(view.practical.paused, true);
     assert.equal(view.questions[1].database, own);
     assert.equal(view.questions[1].lastRun, undefined, 'statements that change tables are not put back in the box');
-    await ok('/v1/teacher/session/resume', { sessionId: session.id });
     const kept = await query(ROLL_B, "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'dept' AND COLUMN_NAME = 'city'", own);
     assert.deepEqual(kept.results[0].rows, [['varchar(10)']]);
     const done = await check(ROLL_B, q.addColumn, 'ALTER TABLE DEPT MODIFY CITY VARCHAR(20)');
     assert.deepEqual(done.body.verdict, { status: 'correct', reason: null });
   });
 
-  it('drops the workspaces and the teacher\'s copies when the practical ends', async () => {
-    assert.ok((await databases(`s\\_%\\_p${session.id}\\_q%`)).length >= 3);
+  it('drops the workspaces a month after stopping, and makes them again on resuming', async () => {
+    const mine = `s\\_%\\_p${session.id}\\_q%`;
+    assert.ok((await databases(mine)).length >= 3);
     await query(ROLL_A, `CREATE DATABASE s_${ROLL_A}_mine`);
+    const before = (await worksheetOf(ROLL_B)).questions.map((x) => x.status);
     await ok('/v1/teacher/session/end', { sessionId: session.id });
+    await pool.query(`UPDATE ${ADMIN_DB}.practical_sessions SET ended_at = NOW() - INTERVAL 31 DAY WHERE session_id = ?`, [session.id]);
+    assert.ok((await gateway.progress.purgeWorkspaces()) >= 3);
+    assert.deepEqual(await databases(mine), []);
+    await ok('/v1/teacher/session/resume', { sessionId: session.id });
+    const view = await worksheetOf(ROLL_B);
+    assert.deepEqual(view.questions.map((x) => x.status), before);
+    assert.equal(view.questions.find((x) => x.kind === 'change').workspaceProblem, null);
+    assert.ok((await databases(mine)).length > 0);
+  });
+
+  it('drops the workspaces when the practical is deleted', async () => {
+    await ok('/v1/teacher/session/end', { sessionId: session.id });
+    await ok('/v1/teacher/session/delete', { sessionId: session.id });
     assert.deepEqual(await databases(`s\\_%\\_p${session.id}\\_q%`), []);
     assert.deepEqual(await databases('s\\_\\_ref\\_%'), []);
     assert.deepEqual(await databases(`s\\_${ROLL_A}\\_mine`), [`s_${ROLL_A}_mine`], 'the student\'s own databases stay');

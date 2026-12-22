@@ -72,10 +72,9 @@ export function createWorksheet({
   onWorkspaceReset,
   onSessionEnded,
   onPracticalChanged,
-  // Called with true while a practical runs for the student (not paused).
+  // Called with true while a practical runs for the student.
   onPracticalRunning,
-  // Called with the practical's language when it runs (not paused) on the
-  // other page.
+  // Called with the practical's language when it runs on the other page.
   onOtherPage,
   // Shows a failed request in the output: (text that was sent, message).
   renderError = renderFailure,
@@ -111,7 +110,7 @@ export function createWorksheet({
 
   function updateSubmit() {
     const question = selected();
-    const ready = Boolean(question && !data.practical?.paused && checked && checked.questionId === question.id && checked.sql === getSql());
+    const ready = Boolean(question && checked && checked.questionId === question.id && checked.sql === getSql());
     submitButton.hidden = !ready;
     if (ready) {
       submitButton.textContent =
@@ -128,7 +127,6 @@ export function createWorksheet({
     const done = data.questions.filter((q) => q.status === 'correct').length;
     const head = el('div', 'rail-head');
     head.append(el('span', 'rail-title', data.practical.title));
-    if (data.practical.paused) head.append(el('span', 'badge badge-paused', '⏸ Paused by your teacher'));
     const meter = el('div', 'meter');
     meter.setAttribute('role', 'progressbar');
     meter.setAttribute('aria-valuemin', '0');
@@ -197,15 +195,6 @@ export function createWorksheet({
     if (question.status === 'correct') top.append(el('span', 'badge badge-done', '✓ Completed'));
     card.append(top);
     card.append(el('p', 'question-prompt', question.prompt));
-    if (data.practical.paused) {
-      card.append(
-        el(
-          'p',
-          'paused-note',
-          'Your teacher has paused this practical. Your answers and tables are saved, so you carry on from here when your teacher resumes it.',
-        ),
-      );
-    }
 
     if (question.status === 'correct' && question.answer) {
       const answer = el('div', 'your-answer');
@@ -230,7 +219,6 @@ export function createWorksheet({
         ),
       );
       if (question.workspaceProblem) card.append(el('p', 'verdict verdict-wrong', question.workspaceProblem));
-      if (data.practical.paused) return;
       const resetButton = el('button', 'ghost', '↺ Reset tables to the start of this question');
       resetButton.type = 'button';
       resetButton.addEventListener('click', () => resetWorkspace(question, resetButton));
@@ -325,11 +313,11 @@ export function createWorksheet({
     focusEditor();
   }
 
-  // Which practical runs, whether it is paused and which databases its
-  // questions use. A change means the Database list may be out of date.
+  // Which practical runs, and which databases its questions use. A change
+  // means the Database list may be out of date.
   function shape(next) {
     if (!next.practical) return '';
-    return JSON.stringify([next.practical.id, Boolean(next.practical.paused), next.questions.map((q) => q.database ?? null)]);
+    return JSON.stringify([next.practical.id, next.questions.map((q) => q.database ?? null)]);
   }
 
   // force: redraw even if nothing changed (after the student's own action).
@@ -341,13 +329,15 @@ export function createWorksheet({
     const practicalChanged = nextShape !== lastShape;
     lastShape = nextShape;
     if (practicalChanged) onPracticalChanged?.();
-    const runningNow = Boolean(next.practical && !next.practical.paused);
+    const runningNow = Boolean(next.practical);
     if (runningNow && (next.practical.language ?? 'sql') !== page && onOtherPage) {
       stop();
       onOtherPage(next.practical.language);
       return;
     }
     onPracticalRunning?.(runningNow);
+    // The practical stopped: keep what was typed for when it is resumed.
+    if (!runningNow && selected()) drafts.set(selectedId, getSql());
     data = next;
     const current = selected();
     if (current && !current.locked) {
@@ -361,8 +351,9 @@ export function createWorksheet({
       return;
     }
     // On the first load, keep whatever is already typed in the box; an empty
-    // box gets the last query run for the question.
-    select(fallback.id, { keepText: selectedId === null && !isBlank(getSql()) });
+    // box gets the last query run for the question. After a stopped practical
+    // is resumed, the box gets back what was typed for the question.
+    select(fallback.id, { keepText: selectedId === null && !drafts.has(fallback.id) && !isBlank(getSql()) });
   }
 
   async function refresh({ force = false } = {}) {

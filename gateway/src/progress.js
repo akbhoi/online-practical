@@ -39,6 +39,9 @@ const MAX_PROMPT = 1000;
 const MAX_REFERENCE_SQL = 20000;
 const PURGE_BATCH = 5000;
 const PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+// How long the students' workspaces of a stopped practical are kept.
+const WORKSPACE_KEEP_DAYS = 30;
+const CLASS_BUSY = 'A practical is already running for this class. Stop it first.';
 const SESSION_CACHE_MS = 5000;
 const HISTORY_LIMIT = 500;
 const RECENT_PER_STUDENT = 5;
@@ -228,8 +231,10 @@ export class ProgressStore {
   }
 
   startPurgeSchedule() {
-    const run = () =>
+    const run = () => {
       this.purgeExpired().catch((error) => this.logger.error('Purging old query history failed', error));
+      this.purgeWorkspaces().catch((error) => this.logger.error('Removing old practical workspaces failed', error));
+    };
     run();
     this.purgeTimer = setInterval(run, PURGE_INTERVAL_MS);
     this.purgeTimer.unref();
@@ -275,6 +280,28 @@ export class ProgressStore {
     const purged = await this.purgeOlderThan(await this.retentionDays());
     if (purged > 0) this.logger.log(`Purged ${purged} query history rows past the retention period`);
     return purged;
+  }
+
+  // Removes the workspaces of practicals stopped more than
+  // WORKSPACE_KEEP_DAYS ago, since they count towards the students' storage
+  // quota, and any left behind by a deleted practical. Such a practical can
+  // still be resumed: a student's workspace is then made again as it was at
+  // the start of the question they are on.
+  async purgeWorkspaces() {
+    const ids = await this.sandboxes.workspaceSessionIds();
+    if (ids.length === 0) return 0;
+    const [rows] = await this.pool.query(
+      `SELECT session_id FROM ${this.t.sessions}
+        WHERE session_id IN (?) AND (running = 1 OR ended_at >= NOW() - INTERVAL ? DAY)`,
+      [ids, WORKSPACE_KEEP_DAYS],
+    );
+    const keep = new Set(rows.map((r) => r.session_id));
+    let dropped = 0;
+    for (const id of ids) {
+      if (!keep.has(id)) dropped += await this.sandboxes.dropSessionWorkspaces(id);
+    }
+    if (dropped > 0) this.logger.log(`Removed ${dropped} workspaces of old practicals`);
+    return dropped;
   }
 
   async clearHistory() {
@@ -546,7 +573,7 @@ export class ProgressStore {
 
   async deleteWorksheet(worksheetId) {
     if ((await this.runningSessions()).some((running) => running.worksheetId === worksheetId)) {
-      throw new ConflictError('This worksheet is in use by a practical that is running. End the practical first.');
+      throw new ConflictError('This worksheet is in use by a practical that is running. Stop the practical first.');
     }
     const [result] = await this.pool.query(`DELETE FROM ${this.t.worksheets} WHERE worksheet_id = ?`, [worksheetId]);
     if (result.affectedRows === 0) throw new NotFoundError('That worksheet no longer exists');
@@ -574,11 +601,6 @@ export class ProgressStore {
       startedAt: r.started_at,
       endedAt: r.ended_at,
       running: r.ended_at === null,
-      // A paused practical still holds its class's place and keeps every
-      // answer and workspace, but nobody can check or submit answers until
-      // the teacher resumes it.
-      pausedAt: r.paused_at ?? null,
-      paused: r.ended_at === null && r.paused_at != null,
     };
   }
 
@@ -587,7 +609,7 @@ export class ProgressStore {
   async runningSessions() {
     if (this.sessionCache && Date.now() - this.sessionCachedAt < SESSION_CACHE_MS) return this.sessionCache.value;
     const [rows] = await this.pool.query(
-      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at, s.paused_at,
+      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at,
               w.title AS worksheet_title, ${this.sessionLanguage()} AS language
          FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
         WHERE s.running = 1 ORDER BY s.session_id`,
@@ -610,7 +632,7 @@ export class ProgressStore {
 
   async getSession(sessionId) {
     const [rows] = await this.pool.query(
-      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at, s.paused_at,
+      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at,
               w.title AS worksheet_title, ${this.sessionLanguage()} AS language
          FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
          WHERE s.session_id = ?`,
@@ -622,12 +644,28 @@ export class ProgressStore {
 
   async listSessions() {
     const [rows] = await this.pool.query(
-      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at, s.paused_at,
+      `SELECT s.session_id, s.title, s.worksheet_id, s.class_id, s.class_name, s.started_at, s.ended_at,
               w.title AS worksheet_title, ${this.sessionLanguage()} AS language
          FROM ${this.t.sessions} s LEFT JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
          ORDER BY s.session_id DESC LIMIT 100`,
     );
     return rows.map((r) => this.sessionRow(r));
+  }
+
+  // Throws when a practical for this class (null: every student) cannot run
+  // next to the ones running now.
+  async requireFreeClass(classId, className) {
+    this.sessionCache = null;
+    const running = await this.runningSessions();
+    const everyone = running.find((s) => s.classId === null);
+    if (everyone) {
+      throw new ConflictError(`"${everyone.title}" is running for all classes. Stop it first.`);
+    }
+    if (classId === null && running.length > 0) {
+      throw new ConflictError('Practicals are running for some classes. Stop them before running one for all classes.');
+    }
+    const sameClass = running.find((s) => s.classId === classId);
+    if (sameClass) throw new ConflictError(`"${sameClass.title}" is already running for ${className}. Stop it first.`);
   }
 
   // Starts a practical. The worksheet's answer queries are run again first,
@@ -645,17 +683,7 @@ export class ProgressStore {
       if (rows.length === 0) throw new NotFoundError('That class no longer exists');
       className = rows[0].name;
     }
-    this.sessionCache = null;
-    const running = await this.runningSessions();
-    const everyone = running.find((s) => s.classId === null);
-    if (everyone) {
-      throw new ConflictError(`"${everyone.title}" is running for all classes. End it first.`);
-    }
-    if (cid === null && running.length > 0) {
-      throw new ConflictError('Practicals are running for some classes. End them before starting one for all classes.');
-    }
-    const sameClass = running.find((s) => s.classId === cid);
-    if (sameClass) throw new ConflictError(`"${sameClass.title}" is already running for ${className}. End it first.`);
+    await this.requireFreeClass(cid, className);
     let wid = null;
     if (worksheetId !== undefined && worksheetId !== null) {
       wid = positiveId(worksheetId, 'worksheetId');
@@ -669,21 +697,24 @@ export class ProgressStore {
       this.sessionCache = null;
       return this.getSession(result.insertId);
     } catch (error) {
-      if (error.errno === 1062) throw new ConflictError('A practical is already running for this class. End it first.');
+      if (error.errno === 1062) throw new ConflictError(CLASS_BUSY);
       if (error.errno === 1452) throw new NotFoundError('That worksheet no longer exists');
       throw error;
     }
   }
 
-  // Ends one running practical. Without a sessionId it ends the only one
-  // running, as pages made before classes expect.
+  // Stops one running practical. Without a sessionId it stops the only one
+  // running, as pages made before classes expect. Answers and workspaces are
+  // kept, so the teacher can resume it the next day or later; until then
+  // nobody can check, submit or reset, and the class is free for another
+  // practical.
   async endSession(sessionId = null) {
     let id = sessionId;
     if (id === null) {
       this.sessionCache = null;
       const running = await this.runningSessions();
       if (running.length === 0) return { ended: 0 };
-      if (running.length > 1) throw new ValidationError('Several practicals are running. Say which one to end.');
+      if (running.length > 1) throw new ValidationError('Several practicals are running. Say which one to stop.');
       id = running[0].id;
     }
     const [result] = await this.pool.query(
@@ -691,49 +722,81 @@ export class ProgressStore {
       [id],
     );
     this.sessionCache = null;
-    if (result.affectedRows > 0) await this.cleanUpWorkspaces(id);
+    if (result.affectedRows > 0) await this.dropUnusedTemplates();
     return { ended: result.affectedRows };
   }
 
-  // Pauses a running practical, e.g. when the period ends before the class
-  // has finished: students keep their answers and workspaces but cannot
-  // check, submit or reset until the teacher resumes it, the next day or
-  // later. Only the teacher can pause or resume.
-  async pauseSession(sessionId) {
-    const [result] = await this.pool.query(
-      `UPDATE ${this.t.sessions} SET paused_at = NOW() WHERE session_id = ? AND running = 1 AND paused_at IS NULL`,
-      [sessionId],
-    );
-    this.sessionCache = null;
-    const session = await this.getSession(sessionId);
-    if (result.affectedRows === 0 && !session.running) {
-      throw new ConflictError('That practical has ended, so it cannot be paused.');
-    }
-    return session;
-  }
-
+  // Runs a stopped practical again: students carry on with the answers and
+  // workspaces they had. The worksheet's answers are run again first, as when
+  // starting; if the worksheet was edited since the practical stopped, the
+  // students' answers are checked against it too.
   async resumeSession(sessionId) {
-    const [result] = await this.pool.query(
-      `UPDATE ${this.t.sessions} SET paused_at = NULL WHERE session_id = ? AND running = 1 AND paused_at IS NOT NULL`,
-      [sessionId],
-    );
-    this.sessionCache = null;
     const session = await this.getSession(sessionId);
-    if (result.affectedRows === 0 && !session.running) {
-      throw new ConflictError('That practical has ended, so it cannot be resumed.');
+    if (session.running) return session;
+    if (session.classId !== null) {
+      const [rows] = await this.pool.query(`SELECT 1 FROM ${this.t.classes} WHERE class_id = ?`, [session.classId]);
+      if (rows.length === 0) throw new NotFoundError('The class of this practical no longer exists, so it cannot be resumed.');
     }
-    return session;
+    await this.requireFreeClass(session.classId, session.className);
+    if (session.worksheetId !== null) {
+      const [[worksheet]] = await this.pool.query(
+        `SELECT w.updated_at >= s.ended_at AS edited
+           FROM ${this.t.sessions} s JOIN ${this.t.worksheets} w ON w.worksheet_id = s.worksheet_id
+          WHERE s.session_id = ?`,
+        [sessionId],
+      );
+      if (worksheet?.edited) await this.recheckSession(sessionId);
+      else await this.refreshReferences(session.worksheetId);
+    }
+    try {
+      await this.pool.query(`UPDATE ${this.t.sessions} SET ended_at = NULL WHERE session_id = ?`, [sessionId]);
+    } catch (error) {
+      if (error.errno === 1062) throw new ConflictError(CLASS_BUSY);
+      throw error;
+    }
+    this.sessionCache = null;
+    return this.getSession(sessionId);
   }
 
-  // Removes the students' workspaces of an ended practical, and the answer
-  // templates once no practical is running. Their answers are already saved.
-  // A failure is logged: the practical has ended either way.
-  async cleanUpWorkspaces(sessionId) {
+  // Deletes a stopped practical with its answers, marks and workspaces. The
+  // queries students ran stay in their own history, outside any practical.
+  async deleteSession(sessionId) {
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [result] = await connection.query(
+        `DELETE FROM ${this.t.sessions} WHERE session_id = ? AND ended_at IS NOT NULL`,
+        [sessionId],
+      );
+      if (result.affectedRows === 0) {
+        await this.getSession(sessionId);
+        throw new ConflictError('That practical is running. Stop it before deleting it.');
+      }
+      await connection.query(`UPDATE ${this.t.log} SET session_id = NULL WHERE session_id = ?`, [sessionId]);
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+    this.sessionCache = null;
     try {
       await this.sandboxes.dropSessionWorkspaces(sessionId);
+    } catch (error) {
+      // The practical is gone either way; purgeWorkspaces tries again.
+      this.logger.error(`Could not remove the workspaces of practical ${sessionId}`, error);
+    }
+    return { deleted: 1 };
+  }
+
+  // Removes the answer templates once no practical is running. A failure is
+  // logged: the practical has stopped either way.
+  async dropUnusedTemplates() {
+    try {
       if ((await this.runningSessions()).length === 0) await this.sandboxes.dropTemplates();
     } catch (error) {
-      this.logger.error(`Could not remove the workspaces of practical ${sessionId}`, error);
+      this.logger.error('Could not remove the answer templates', error);
     }
   }
 
@@ -813,8 +876,7 @@ export class ProgressStore {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           studentId,
-          // Queries run while the practical is paused are not part of it.
-          session && !session.paused ? session.id : null,
+          session?.id ?? null,
           questionId,
           language,
           typeof database === 'string' ? cut(database, 64) : null,
@@ -993,7 +1055,7 @@ export class ProgressStore {
       q.workspace = plan.name;
     }
     return {
-      practical: { title: session.title, className: session.className, paused: session.paused, language: session.language },
+      practical: { title: session.title, className: session.className, language: session.language },
       questions: questions.map((q) => {
         const locked = q.position > firstOpen;
         const change = q.kind === 'change';
@@ -1010,7 +1072,7 @@ export class ProgressStore {
           answer: submitted.get(q.id)?.sql_text ?? null,
         };
         // The last query run for an open SELECT question, so a student who
-        // closed the tab (or comes back after a pause) finds it in the box.
+        // closed the tab (or comes back after the practical was stopped) finds it in the box.
         // Not for questions that change tables: running those again would
         // change the tables twice.
         if (!change && !locked) entry.lastRun = lastRuns.get(q.id) ?? null;
@@ -1053,11 +1115,6 @@ export class ProgressStore {
   async answerableQuestion(student, questionId) {
     const { session, questions } = await this.runningWorksheet(student);
     if (!session) throw new ConflictError('No practical is running for your class right now, so answers cannot be checked.');
-    if (session.paused) {
-      throw new ConflictError(
-        'Your teacher has paused this practical. Your answers and tables are saved; carry on when your teacher resumes it.',
-      );
-    }
     const question = questions.find((q) => q.id === questionId);
     if (!question) throw new NotFoundError('That question is not on the current worksheet. Reload the page.');
     const correct = await this.correctQuestionIds(session.id, student.studentId);

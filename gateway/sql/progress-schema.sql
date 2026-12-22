@@ -43,8 +43,7 @@ CREATE TABLE IF NOT EXISTS practical_sessions (
   class_id     INT UNSIGNED NULL,
   class_name   VARCHAR(50)  NULL COMMENT 'Name of the class when the practical started',
   started_at   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  ended_at     TIMESTAMP    NULL,
-  paused_at    TIMESTAMP    NULL COMMENT 'Set while the teacher has paused the practical',
+  ended_at     TIMESTAMP    NULL COMMENT 'Set while stopped; resuming clears it',
   running      TINYINT      AS (IF(ended_at IS NULL, 1, NULL)) STORED,
   -- The class (0 for every student) while the session runs, NULL after it
   -- ends: the unique key allows one running practical per class.
