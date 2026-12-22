@@ -298,7 +298,13 @@ export class ProgressStore {
     const keep = new Set(rows.map((r) => r.session_id));
     let dropped = 0;
     for (const id of ids) {
-      if (!keep.has(id)) dropped += await this.sandboxes.dropSessionWorkspaces(id);
+      if (keep.has(id)) continue;
+      try {
+        dropped += await this.sandboxes.dropSessionWorkspaces(id);
+      } catch (error) {
+        // The others are still removed; the next run tries this one again.
+        this.logger.error(`Could not remove the workspaces of practical ${id}`, error);
+      }
     }
     if (dropped > 0) this.logger.log(`Removed ${dropped} workspaces of old practicals`);
     return dropped;
@@ -761,6 +767,7 @@ export class ProgressStore {
   // Deletes a stopped practical with its answers, marks and workspaces. The
   // queries students ran stay in their own history, outside any practical.
   async deleteSession(sessionId) {
+    await this.getSession(sessionId); // a clear error when it does not exist
     const connection = await this.pool.getConnection();
     try {
       await connection.beginTransaction();
@@ -769,7 +776,6 @@ export class ProgressStore {
         [sessionId],
       );
       if (result.affectedRows === 0) {
-        await this.getSession(sessionId);
         throw new ConflictError('That practical is running. Stop it before deleting it.');
       }
       await connection.query(`UPDATE ${this.t.log} SET session_id = NULL WHERE session_id = ?`, [sessionId]);
